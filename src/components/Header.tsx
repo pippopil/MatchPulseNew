@@ -86,11 +86,17 @@ export const Header: React.FC<HeaderProps> = ({
                 className="bg-transparent font-medium text-neutral-900 dark:text-white focus:outline-hidden cursor-pointer py-1 px-1.5 rounded"
                 title="Переключение между источниками данных"
               >
-                <option value="all" className="dark:bg-neutral-900 text-neutral-900 dark:text-white">
-                  🌐 Главный (все источники)
-                </option>
                 <option value="flashscore" className="dark:bg-neutral-900 text-neutral-900 dark:text-white">
                   ⚡ Источник 1
+                </option>
+                <option value="betboom" className="dark:bg-neutral-900 text-neutral-900 dark:text-white">
+                  🎯 BetBoom
+                </option>
+                <option value="fonbet" className="dark:bg-neutral-900 text-neutral-900 dark:text-white">
+                  🔴 Fonbet
+                </option>
+                <option value="sofascore" className="dark:bg-neutral-900 text-neutral-900 dark:text-white">
+                  📊 SofaScore
                 </option>
                 <option value="livescore" className="dark:bg-neutral-900 text-neutral-900 dark:text-white">
                   🌍 Источник 3

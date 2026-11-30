@@ -1,5 +1,5 @@
 export type MatchStatus = 'live' | 'upcoming' | 'finished';
-export type DataSourceType = 'all' | 'flashscore' | 'livescore' | 'fonbet' | 'espn';
+export type DataSourceType = 'flashscore' | 'betboom' | 'fonbet' | 'sofascore' | 'livescore' | 'espn';
 
 export interface GoalInterval {
   id: '1-15' | '16-30' | '31-45' | '46-60' | '61-75' | '76-90';
@@ -152,6 +152,17 @@ export interface MatchAnalysis {
     totalOver25: number;
     totalUnder25: number;
   };
+  bookmakerOdds?: BookmakerOddsQuote[];
+}
+
+export interface BookmakerOddsQuote {
+  bookmaker: string;
+  homeWin: number;
+  draw: number;
+  awayWin: number;
+  totalOver25: number;
+  totalUnder25: number;
+  updatedMinutesAgo?: number;
 }
 
 export interface OutcomeProbabilities {
@@ -229,6 +240,30 @@ export interface TelegramConfig {
   notifyOnGoals: boolean;
   notifyOnLatePressure: boolean; // 76-90+ min
   notifyOnOver25: boolean;
+  notifyOnH2HDominance: boolean; // H2H win-rate anomaly push
+  minH2HWinRatePercent: number; // e.g. 70%
+  minH2HMatches: number; // e.g. 3
+}
+
+export interface H2HDominanceAnalysis {
+  totalMatches: number;
+  dominantSide: 'home' | 'away';
+  dominantTeam: string;
+  opponentTeam: string;
+  dominantWins: number;
+  opponentWins: number;
+  draws: number;
+  homeWinRate: number;
+  awayWinRate: number;
+  winRatePercent: number;
+  dominantGoals: number;
+  opponentGoals: number;
+  goalDiff: number;
+  thresholdPercent: number;
+  minMatchesRequired: number;
+  isAnomaly: boolean;
+  severity: 'none' | 'high' | 'extreme';
+  summary: string;
 }
 
 export interface FilterState {

@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { MatchAnalysis } from '../types/football';
+import React, { useState, useMemo, useEffect } from 'react';
+import { MatchAnalysis, TelegramConfig } from '../types/football';
 import { GoalIntervalChart } from './GoalIntervalChart';
 import { PressureZoneHeatmap } from './PressureZoneHeatmap';
 import { OutcomeProbabilityPieChart } from './OutcomeProbabilityPieChart';
@@ -8,7 +8,27 @@ import { RecentGoalsComparisonCard } from './RecentGoalsComparisonCard';
 import { TeamStreaksCard } from './TeamStreaksCard';
 import { ExpectedGoalsComparisonCard } from './ExpectedGoalsComparisonCard';
 import { MatchDynamicsD3Chart } from './MatchDynamicsD3Chart';
+import { FirstHalfGoalAnalysisCard } from './FirstHalfGoalAnalysisCard';
+import { LiveOddsChangesTable } from './LiveOddsChangesTable';
+import { AttackIntensityHeatmapD3 } from './AttackIntensityHeatmapD3';
+import { BookmakerOddsComparisonCard } from './BookmakerOddsComparisonCard';
+import { LiveExpectedGoalsCard } from './LiveExpectedGoalsCard';
+import { TotalCornersAnalysisCard } from './TotalCornersAnalysisCard';
+import { DrawProbabilityAnalysisCard } from './DrawProbabilityAnalysisCard';
+import { FormIndexCard } from './FormIndexCard';
+import { TotalCardsAnalysisCard } from './TotalCardsAnalysisCard';
+import { MarginCalculatorCard } from './MarginCalculatorCard';
 import { formatMatchTime } from '../utils/timeFormat';
+import { buildBookmakerComparison } from '../services/bookmakerArbitrageService';
+import { analyzeTotalCorners } from '../services/cornersAnalysisService';
+import { analyzeDrawProbability } from '../services/drawProbabilityService';
+import { analyzeTotalCards } from '../services/cardsAnalysisService';
+import { calculateMarketMargin, getMatchDefaultOdds } from '../services/marginCalculatorService';
+import {
+  analyzeH2HDominance,
+  hasH2HAlertBeenSent,
+  sendH2HDominanceTelegramAlert
+} from '../services/telegramService';
 import { 
   Trophy, 
   Flame, 
@@ -22,18 +42,118 @@ import {
   Database,
   Users,
   Crosshair,
-  LineChart
+  LineChart,
+  Timer,
+  Send,
+  CheckCircle2,
+  SlidersHorizontal,
+  ArrowUpDown,
+  Scale,
+  Flag,
+  Equal,
+  ShieldAlert,
+  Calculator
 } from 'lucide-react';
 
 interface MatchDetailProps {
   match: MatchAnalysis;
+  telegramConfig?: TelegramConfig;
+  lastH2HAlertKey?: string | null;
+  onOpenTelegramSettings?: () => void;
   onClose?: () => void;
 }
 
-export const MatchDetail: React.FC<MatchDetailProps> = ({ match, onClose }) => {
-  const [activeTab, setActiveTab] = useState<'intervals' | 'dynamics' | 'heatmap' | 'lineups' | 'streaks' | 'xg' | 'h2h' | 'recent' | 'live'>('intervals');
+export const MatchDetail: React.FC<MatchDetailProps> = ({
+  match,
+  telegramConfig,
+  lastH2HAlertKey,
+  onOpenTelegramSettings,
+  onClose
+}) => {
+  const [activeTab, setActiveTab] = useState<'intervals' | 'first_half' | 'corners' | 'draw' | 'cards' | 'margin' | 'dynamics' | 'live_odds' | 'bookmakers' | 'heatmap' | 'lineups' | 'streaks' | 'xg' | 'h2h' | 'recent' | 'live'>('intervals');
+  const [h2hPushState, setH2hPushState] = useState<{
+    status: 'idle' | 'sending' | 'sent' | 'error';
+    message?: string;
+  }>({ status: 'idle' });
 
   const { h2h, homeTeamStats, awayTeamStats, metrics } = match;
+
+  const bookmakerComparison = useMemo(() => buildBookmakerComparison(match), [match]);
+  const cornersSummary = useMemo(() => analyzeTotalCorners(match), [match]);
+  const drawSummary = useMemo(() => analyzeDrawProbability(match), [match]);
+  const cardsSummary = useMemo(() => analyzeTotalCards(match), [match]);
+  const marginPreview = useMemo(() => {
+    const def = getMatchDefaultOdds(match);
+    const res = calculateMarketMargin([
+      { id: '1', label: 'П1', odd: def.threeWay.homeWin },
+      { id: 'x', label: 'X', odd: def.threeWay.draw },
+      { id: '2', label: 'П2', odd: def.threeWay.awayWin }
+    ]);
+    return res.isValid ? res.marginPercent : 0;
+  }, [match]);
+
+  const h2hDominance = useMemo(
+    () =>
+      analyzeH2HDominance(
+        match,
+        telegramConfig?.minH2HWinRatePercent ?? 70,
+        telegramConfig?.minH2HMatches ?? 3
+      ),
+    [match, telegramConfig?.minH2HWinRatePercent, telegramConfig?.minH2HMatches]
+  );
+
+  useEffect(() => {
+    setH2hPushState({ status: 'idle' });
+  }, [match.id]);
+
+  useEffect(() => {
+    if (activeTab === 'live_odds' && match.status !== 'live') {
+      setActiveTab('intervals');
+    } else if (activeTab === 'live' && (!match.liveEvents || match.liveEvents.length === 0)) {
+      setActiveTab('intervals');
+    } else if (activeTab === 'bookmakers' && !bookmakerComparison) {
+      setActiveTab('intervals');
+    }
+  }, [match.id, match.status, match.liveEvents, bookmakerComparison, activeTab]);
+
+  const isTelegramConfigured = Boolean(
+    telegramConfig?.botToken?.trim() && telegramConfig?.chatId?.trim()
+  );
+  const isAutoPushActive = Boolean(
+    telegramConfig?.enabled && telegramConfig?.notifyOnH2HDominance && isTelegramConfigured
+  );
+  const isH2HPushDelivered = useMemo(() => {
+    if (h2hPushState.status === 'sent') return true;
+    return hasH2HAlertBeenSent(match, h2hDominance);
+  }, [match, h2hDominance, h2hPushState.status, lastH2HAlertKey]);
+
+  const handleManualH2HPush = async () => {
+    if (!telegramConfig || !isTelegramConfigured) {
+      onOpenTelegramSettings?.();
+      return;
+    }
+
+    setH2hPushState({ status: 'sending', message: 'Отправка сигнала в Telegram...' });
+    try {
+      const res = await sendH2HDominanceTelegramAlert(match, telegramConfig, { force: true });
+      if (res.success) {
+        setH2hPushState({
+          status: 'sent',
+          message: 'H2H-уведомление доставлено в Telegram'
+        });
+      } else {
+        setH2hPushState({
+          status: 'error',
+          message: res.message || 'Не удалось отправить сообщение в Telegram'
+        });
+      }
+    } catch (err: any) {
+      setH2hPushState({
+        status: 'error',
+        message: err?.message || 'Ошибка соединения с Telegram'
+      });
+    }
+  };
 
   const homeMatchesCount = homeTeamStats?.matchesPlayed || 10;
   const awayMatchesCount = awayTeamStats?.matchesPlayed || 10;
@@ -217,6 +337,93 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({ match, onClose }) => {
         <div className="mt-4">
           <OutcomeProbabilityPieChart match={match} />
         </div>
+
+        {/* Graphical 5-Match Form Index for Both Teams */}
+        <div className="mt-4">
+          <FormIndexCard match={match} />
+        </div>
+
+        {/* H2H Win-Rate Anomaly Telegram Push Strip */}
+        {h2hDominance.isAnomaly && (
+          <div className="mt-4 p-3.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/20 border border-amber-300/70 dark:border-amber-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Trophy className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div className="text-xs min-w-0">
+                <div className="font-semibold text-neutral-900 dark:text-neutral-100 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span>
+                    {h2hDominance.severity === 'extreme'
+                      ? 'Критическое доминирование в H2H'
+                      : 'Аномалия побед в H2H'}
+                  </span>
+                  <span className="text-neutral-400">·</span>
+                  <span className="font-mono tabular-nums text-amber-700 dark:text-amber-300 font-bold">
+                    {h2hDominance.dominantTeam} ({h2hDominance.winRatePercent}%)
+                  </span>
+                  <span className="text-neutral-400">·</span>
+                  <span className="font-mono tabular-nums text-neutral-600 dark:text-neutral-300">
+                    {h2hDominance.dominantWins} из {h2hDominance.totalMatches} побед ({h2hDominance.dominantGoals}:{h2hDominance.opponentGoals})
+                  </span>
+                </div>
+                <div className="text-[11px] text-neutral-600 dark:text-neutral-400 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  {isH2HPushDelivered ? (
+                    <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                      <CheckCircle2 className="w-3 h-3" />
+                      Push отправлен в Telegram
+                    </span>
+                  ) : isAutoPushActive ? (
+                    <span>Авто-push активен (порог ≥ {h2hDominance.thresholdPercent}%)</span>
+                  ) : isTelegramConfigured ? (
+                    <span>Авто-push выключен в настройках Telegram</span>
+                  ) : (
+                    <span>Подключите Telegram-бота для авто-уведомлений</span>
+                  )}
+                  {h2hPushState.status === 'error' && h2hPushState.message && (
+                    <>
+                      <span>·</span>
+                      <span className="text-rose-600 dark:text-rose-400">{h2hPushState.message}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveTab('h2h')}
+                className="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+              >
+                Детали H2H
+              </button>
+              {isTelegramConfigured ? (
+                <button
+                  type="button"
+                  onClick={handleManualH2HPush}
+                  disabled={h2hPushState.status === 'sending'}
+                  className="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white transition-colors inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Send className="w-3 h-3" />
+                  <span>
+                    {h2hPushState.status === 'sending'
+                      ? 'Отправка...'
+                      : isH2HPushDelivered
+                      ? 'Повторить в Telegram'
+                      : 'Отправить в Telegram'}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onOpenTelegramSettings?.()}
+                  className="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white transition-colors inline-flex items-center gap-1.5"
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>Настроить Telegram</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Navigation Sub-Tabs */}
@@ -235,6 +442,73 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({ match, onClose }) => {
           </span>
         </button>
         <button
+          onClick={() => setActiveTab('first_half')}
+          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
+            activeTab === 'first_half'
+              ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-neutral-900'
+              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+          }`}
+        >
+          <Timer className="w-3.5 h-3.5 text-emerald-500" />
+          <span>Гол в 1-м тайме</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('corners')}
+          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
+            activeTab === 'corners'
+              ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-neutral-900'
+              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+          }`}
+        >
+          <Flag className="w-3.5 h-3.5 text-emerald-500" />
+          <span>Угловые (Total)</span>
+          <span className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
+            ~{cornersSummary.expectedTotalCorners.toFixed(1)}
+          </span>
+        </button>
+        <button
+          onClick={() => setActiveTab('draw')}
+          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
+            activeTab === 'draw'
+              ? 'border-amber-500 text-amber-600 dark:text-amber-400 bg-white dark:bg-neutral-900'
+              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+          }`}
+        >
+          <Equal className="w-3.5 h-3.5 text-amber-500" />
+          <span>Ничья (Draw)</span>
+          <span className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
+            {drawSummary.displayDrawProb}%
+          </span>
+        </button>
+        <button
+          onClick={() => setActiveTab('cards')}
+          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
+            activeTab === 'cards'
+              ? 'border-amber-500 text-amber-600 dark:text-amber-400 bg-white dark:bg-neutral-900'
+              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+          }`}
+        >
+          <ShieldAlert className="w-3.5 h-3.5 text-amber-500" />
+          <span>Карточки (ЖК)</span>
+          <span className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
+            ~{cardsSummary.expectedTotalYellow.toFixed(1)}
+          </span>
+        </button>
+        <button
+          onClick={() => setActiveTab('margin')}
+          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
+            activeTab === 'margin'
+              ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-neutral-900'
+              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+          }`}
+        >
+          <Calculator className="w-3.5 h-3.5 text-emerald-500" />
+          <span>Маржа (Calc)</span>
+          <span className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
+            {marginPreview.toFixed(1)}%
+          </span>
+        </button>
+        <button
           onClick={() => setActiveTab('dynamics')}
           className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
             activeTab === 'dynamics'
@@ -245,6 +519,37 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({ match, onClose }) => {
           <LineChart className="w-3.5 h-3.5 text-blue-500" />
           <span>Динамика (D3.js)</span>
         </button>
+        {match.status === 'live' && (
+          <button
+            onClick={() => setActiveTab('live_odds')}
+            className={`py-3 px-3.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              activeTab === 'live_odds'
+                ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-neutral-900'
+                : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+            }`}
+          >
+            <ArrowUpDown className="w-3.5 h-3.5 text-emerald-500" />
+            <span>Коэфф. 30'</span>
+          </button>
+        )}
+        {bookmakerComparison && (
+          <button
+            onClick={() => setActiveTab('bookmakers')}
+            className={`py-3 px-3.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              activeTab === 'bookmakers'
+                ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-neutral-900'
+                : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+            }`}
+          >
+            <Scale className="w-3.5 h-3.5 text-emerald-500" />
+            <span>Букмекеры и вилки</span>
+            {bookmakerComparison.hasAnyArbitrage && (
+              <span className="text-[10px] font-mono tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
+                +{bookmakerComparison.bestArbitrageRoi.toFixed(1)}%
+              </span>
+            )}
+          </button>
+        )}
         <button
           onClick={() => setActiveTab('heatmap')}
           className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
@@ -310,8 +615,14 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({ match, onClose }) => {
           }`}
         >
           <span>Очные встречи H2H</span>
-          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-neutral-200 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 font-bold">
-            {h2h.totalMatches} матчей
+          <span
+            className={`text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded font-bold ${
+              h2hDominance.isAnomaly
+                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                : 'bg-neutral-200 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+            }`}
+          >
+            {h2hDominance.isAnomaly ? `${h2hDominance.winRatePercent}% H2H` : `${h2h.totalMatches} матчей`}
           </span>
         </button>
         <button
@@ -346,10 +657,22 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({ match, onClose }) => {
         {/* 1. INTERVALS TAB */}
         {activeTab === 'intervals' && (
           <div className="space-y-6">
+            {/* Live Expected Goals (xG) & Realization Tracker for Live Matches */}
+            {match.status === 'live' && <LiveExpectedGoalsCard match={match} />}
+
+            {/* Dedicated First-Half Goal Probability Analysis */}
+            <FirstHalfGoalAnalysisCard match={match} />
+
             <GoalIntervalChart match={match} />
 
             {/* D3.js Odds Movement & 15-Minute Ball Possession Chart */}
             <MatchDynamicsD3Chart match={match} />
+
+            {/* D3.js Attack Intensity Heatmap for Both Teams */}
+            <AttackIntensityHeatmapD3 match={match} />
+
+            {/* Multi-Bookmaker Odds Comparison & Arbitrage Finder */}
+            {bookmakerComparison && <BookmakerOddsComparisonCard match={match} />}
 
             {/* Expected Goals (xG) 5-Match Comparison with Circular Indicators */}
             <ExpectedGoalsComparisonCard match={match} />
@@ -384,6 +707,41 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({ match, onClose }) => {
           </div>
         )}
 
+        {/* 1A. FIRST HALF GOAL ANALYSIS TAB */}
+        {activeTab === 'first_half' && (
+          <div className="space-y-6">
+            <FirstHalfGoalAnalysisCard match={match} />
+          </div>
+        )}
+
+        {/* 1A-2. TOTAL CORNERS PROBABILITY ANALYSIS TAB */}
+        {activeTab === 'corners' && (
+          <div className="space-y-6">
+            <TotalCornersAnalysisCard match={match} />
+          </div>
+        )}
+
+        {/* 1A-3. DRAW PROBABILITY ANALYSIS TAB */}
+        {activeTab === 'draw' && (
+          <div className="space-y-6">
+            <DrawProbabilityAnalysisCard match={match} />
+          </div>
+        )}
+
+        {/* 1A-4. TOTAL YELLOW CARDS ANALYSIS TAB */}
+        {activeTab === 'cards' && (
+          <div className="space-y-6">
+            <TotalCardsAnalysisCard match={match} />
+          </div>
+        )}
+
+        {/* 1A-5. BOOKMAKER MARGIN CALCULATOR TAB */}
+        {activeTab === 'margin' && (
+          <div className="space-y-6">
+            <MarginCalculatorCard match={match} />
+          </div>
+        )}
+
         {/* 1B. DYNAMICS D3.JS TAB */}
         {activeTab === 'dynamics' && (
           <div className="space-y-6">
@@ -391,9 +749,24 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({ match, onClose }) => {
           </div>
         )}
 
+        {/* 1C. LIVE 30-MIN ODDS CHANGES TAB */}
+        {activeTab === 'live_odds' && match.status === 'live' && (
+          <div className="space-y-4">
+            <LiveOddsChangesTable match={match} />
+          </div>
+        )}
+
+        {/* 1D. BOOKMAKERS & ARBITRAGE TAB */}
+        {activeTab === 'bookmakers' && (
+          <div className="space-y-4">
+            <BookmakerOddsComparisonCard match={match} />
+          </div>
+        )}
+
         {/* 2. HEATMAP TAB (PRESSURE ZONES) */}
         {activeTab === 'heatmap' && (
           <div className="space-y-6">
+            <AttackIntensityHeatmapD3 match={match} />
             <PressureZoneHeatmap match={match} />
           </div>
         )}
@@ -417,6 +790,7 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({ match, onClose }) => {
         {/* 5. EXPECTED GOALS (xG) TAB */}
         {activeTab === 'xg' && (
           <div className="space-y-6">
+            <LiveExpectedGoalsCard match={match} />
             <ExpectedGoalsComparisonCard match={match} />
             <RecentGoalsComparisonCard match={match} />
             <TeamStreaksCard match={match} />
@@ -426,6 +800,94 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({ match, onClose }) => {
         {/* 5. H2H TAB */}
         {activeTab === 'h2h' && (
           <div className="space-y-6">
+            {/* H2H Dominance Anomaly & Telegram Push Panel */}
+            <div
+              className={`p-4 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+                h2hDominance.isAnomaly
+                  ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-300/70 dark:border-amber-800/60'
+                  : 'bg-neutral-50 dark:bg-neutral-800/40 border-neutral-200 dark:border-neutral-800'
+              }`}
+            >
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                  <Trophy
+                    className={`w-4 h-4 shrink-0 ${
+                      h2hDominance.isAnomaly
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-neutral-400'
+                    }`}
+                  />
+                  <span className="font-bold text-neutral-900 dark:text-neutral-100">
+                    {h2hDominance.isAnomaly
+                      ? 'Обнаружено аномальное доминирование в H2H'
+                      : 'Мониторинг аномалий H2H (Telegram Push)'}
+                  </span>
+                  <span className="text-neutral-400">·</span>
+                  <span className="font-mono tabular-nums text-neutral-600 dark:text-neutral-300">
+                    Порог ≥ {h2hDominance.thresholdPercent}% (от {h2hDominance.minMatchesRequired} матчей)
+                  </span>
+                </div>
+                <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">
+                  {h2hDominance.summary}
+                </p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
+                  <span>
+                    {match.homeTeam}: <strong className="text-neutral-900 dark:text-neutral-100">{h2hDominance.homeWinRate}%</strong>
+                  </span>
+                  <span>·</span>
+                  <span>
+                    {match.awayTeam}: <strong className="text-neutral-900 dark:text-neutral-100">{h2hDominance.awayWinRate}%</strong>
+                  </span>
+                  <span>·</span>
+                  <span>
+                    Голы H2H: <strong className="text-neutral-900 dark:text-neutral-100">{h2h.homeGoalsScored}:{h2h.awayGoalsScored}</strong>
+                  </span>
+                  {isH2HPushDelivered && (
+                    <>
+                      <span>·</span>
+                      <span className="text-emerald-600 dark:text-emerald-400 font-sans font-semibold inline-flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3" />
+                        Уведомление отправлено в Telegram
+                      </span>
+                    </>
+                  )}
+                </div>
+                {h2hPushState.status === 'error' && h2hPushState.message && (
+                  <p className="text-[11px] text-rose-600 dark:text-rose-400 font-medium">
+                    {h2hPushState.message}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onOpenTelegramSettings?.()}
+                  className="px-3 py-2 text-xs font-semibold rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors inline-flex items-center gap-1.5"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>Настройки Push</span>
+                </button>
+                {h2hDominance.isAnomaly && isTelegramConfigured && (
+                  <button
+                    type="button"
+                    onClick={handleManualH2HPush}
+                    disabled={h2hPushState.status === 'sending'}
+                    className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white transition-colors inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>
+                      {h2hPushState.status === 'sending'
+                        ? 'Отправка...'
+                        : isH2HPushDelivered
+                        ? 'Повторить в Telegram'
+                        : 'Отправить в Telegram'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+
             {/* H2H Stat Cards */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <div className="p-3 bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-800 rounded-lg">

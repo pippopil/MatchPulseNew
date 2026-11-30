@@ -21,7 +21,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
   const handleReset = () => {
     onFilterChange({
-      sourceType: 'all',
+      sourceType: 'flashscore',
       status: 'all',
       timeRange: 'all',
       liveMinuteMin: 0,
@@ -36,7 +36,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   };
 
   const isFiltered =
-    filters.sourceType !== 'all' ||
+    filters.sourceType !== 'flashscore' ||
     filters.status !== 'all' ||
     filters.timeRange !== 'all' ||
     filters.minOver25Percent > 0 ||
@@ -54,20 +54,9 @@ export const FilterBar: React.FC<FilterBarProps> = ({
         <div className="flex items-center gap-1.5 overflow-x-auto text-xs">
           <span className="text-neutral-500 font-semibold shrink-0 pr-1">Источник данных:</span>
           <button
-            onClick={() => update({ sourceType: 'all' })}
-            className={`px-3 py-1.5 rounded-lg font-semibold transition-colors shrink-0 flex items-center gap-1.5 ${
-              filters.sourceType === 'all'
-                ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-900 shadow-xs'
-                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-            }`}
-          >
-            <span>🌐 Главный</span>
-          </button>
-
-          <button
             onClick={() => update({ sourceType: 'flashscore' })}
-            className={`px-3 py-1.5 rounded-lg font-semibold transition-colors shrink-0 flex items-center gap-1.5 ${
-              filters.sourceType === 'flashscore' || filters.sourceType === 'fonbet'
+            className={`px-3 py-1.5 rounded-lg font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              filters.sourceType === 'flashscore'
                 ? 'bg-amber-600 text-white shadow-xs'
                 : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
             }`}
@@ -76,8 +65,41 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           </button>
 
           <button
+            onClick={() => update({ sourceType: 'betboom' })}
+            className={`px-3 py-1.5 rounded-lg font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              filters.sourceType === 'betboom'
+                ? 'bg-yellow-500 text-neutral-950 shadow-xs'
+                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+            }`}
+          >
+            <span>🎯 BetBoom</span>
+          </button>
+
+          <button
+            onClick={() => update({ sourceType: 'fonbet' })}
+            className={`px-3 py-1.5 rounded-lg font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              filters.sourceType === 'fonbet'
+                ? 'bg-rose-600 text-white shadow-xs'
+                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+            }`}
+          >
+            <span>🔴 Fonbet</span>
+          </button>
+
+          <button
+            onClick={() => update({ sourceType: 'sofascore' })}
+            className={`px-3 py-1.5 rounded-lg font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              filters.sourceType === 'sofascore'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+            }`}
+          >
+            <span>📊 SofaScore</span>
+          </button>
+
+          <button
             onClick={() => update({ sourceType: 'livescore' })}
-            className={`px-3 py-1.5 rounded-lg font-semibold transition-colors shrink-0 flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-lg font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
               filters.sourceType === 'livescore'
                 ? 'bg-emerald-600 text-white shadow-xs'
                 : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
@@ -88,7 +110,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
 
           <button
             onClick={() => update({ sourceType: 'espn' })}
-            className={`px-3 py-1.5 rounded-lg font-semibold transition-colors shrink-0 flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 rounded-lg font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
               filters.sourceType === 'espn'
                 ? 'bg-blue-600 text-white shadow-xs'
                 : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'

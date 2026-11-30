@@ -92,7 +92,10 @@ public class MatchPulseNativeServer
     {
         "global.flashscore.ninja",
         "prod-public-api.livescore.com",
-        "site.api.espn.com"
+        "site.api.espn.com",
+        "sport.betboom.ru",
+        "line52w.bk6bba-resources.com",
+        "api.sofascore.com"
     };
 
     public static void Start(string selfBatPath)

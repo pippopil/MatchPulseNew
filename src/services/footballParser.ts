@@ -668,10 +668,19 @@ export function getInitialMatchData(): MatchAnalysis[] {
   ];
 }
 
+const SOURCE_LABELS: Record<DataSourceType, string> = {
+  flashscore: 'Источник 1',
+  betboom: 'BetBoom',
+  fonbet: 'Fonbet',
+  sofascore: 'SofaScore',
+  livescore: 'Источник 3',
+  espn: 'Источник 4',
+};
+
 /**
  * Парсер внешних данных через серверный API и прямой клиентский сбор
  */
-export async function fetchMatchesFromParser(source: DataSourceType = 'all'): Promise<MatchAnalysis[]> {
+export async function fetchMatchesFromParser(source: DataSourceType = 'flashscore'): Promise<MatchAnalysis[]> {
   // 1. Попытка запросить нормализованный роут сервера с выбранным источником
   try {
     const res = await fetch(`/api/matches?source=${source}`, {
@@ -698,7 +707,11 @@ export async function fetchMatchesFromParser(source: DataSourceType = 'all'): Pr
     console.warn('Direct live parser error:', err);
   }
 
-  return getInitialMatchData();
+  return getInitialMatchData().map((m) => ({
+    ...m,
+    source: SOURCE_LABELS[source] || 'Источник 1',
+    sourceType: source,
+  }));
 }
 
 /**

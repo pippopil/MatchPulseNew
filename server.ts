@@ -166,7 +166,7 @@ const server = http.createServer(async (req, res) => {
   // 1. API endpoint: /api/matches
   if (reqUrl.pathname === '/api/matches') {
     try {
-      const source = (reqUrl.searchParams.get('source') as DataSourceType) || 'all';
+      const source = (reqUrl.searchParams.get('source') as DataSourceType) || 'flashscore';
       const matches = await parseLiveAndUpcomingFootballMatches(source);
       const jsonStr = JSON.stringify(matches);
 

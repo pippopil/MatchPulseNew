@@ -1,8 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { TelegramConfig } from '../types/football';
 import { 
-  sendTelegramTestAlert, 
-  sendTelegramMessage 
+  sendTelegramTestAlert
 } from '../services/telegramService';
 import { 
   Send, 
@@ -18,7 +17,7 @@ import {
   Flame,
   Radio,
   Sliders,
-  ExternalLink
+  Trophy
 } from 'lucide-react';
 
 interface TelegramSettingsModalProps {
@@ -39,6 +38,14 @@ export const TelegramSettingsModal: React.FC<TelegramSettingsModalProps> = ({
   const [testStatus, setTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [showHelp, setShowHelp] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setFormData({ ...config });
+      setTestStatus('idle');
+      setStatusMessage('');
+    }
+  }, [isOpen, config]);
 
   if (!isOpen) return null;
 
@@ -231,6 +238,80 @@ export const TelegramSettingsModal: React.FC<TelegramSettingsModalProps> = ({
 
             {/* Triggers check list */}
             <div className="space-y-2.5">
+              {/* H2H Dominance Anomaly Trigger */}
+              <div className="p-3.5 bg-neutral-50 dark:bg-neutral-800/40 rounded-xl border border-neutral-200 dark:border-neutral-700/60 space-y-3">
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formData.notifyOnH2HDominance}
+                    onChange={(e) => setFormData({ ...formData, notifyOnH2HDominance: e.target.checked })}
+                    className="w-4 h-4 mt-0.5 text-sky-600 rounded border-neutral-300 focus:ring-sky-500"
+                  />
+                  <div className="text-xs flex-1">
+                    <div className="font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
+                      <Trophy className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      <span>Аномальное доминирование в очных встречах (H2H)</span>
+                    </div>
+                    <div className="text-neutral-500 dark:text-neutral-400 text-[11px] mt-0.5">
+                      Push-уведомление при выборе матча, когда один из соперников имеет аномально высокую долю побед в H2H
+                    </div>
+                  </div>
+                </label>
+
+                {formData.notifyOnH2HDominance && (
+                  <div className="pt-2.5 border-t border-neutral-200/80 dark:border-neutral-700/60 space-y-3 pl-7">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-semibold">
+                        <span className="text-neutral-600 dark:text-neutral-300">
+                          Порог доли побед в H2H:
+                        </span>
+                        <span className="font-mono tabular-nums font-bold text-amber-600 dark:text-amber-400">
+                          ≥ {formData.minH2HWinRatePercent}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="60"
+                        max="90"
+                        step="5"
+                        value={formData.minH2HWinRatePercent}
+                        onChange={(e) =>
+                          setFormData({ ...formData, minH2HWinRatePercent: parseInt(e.target.value, 10) })
+                        }
+                        className="w-full accent-amber-500 h-1.5 bg-neutral-200 dark:bg-neutral-700 rounded-lg cursor-pointer"
+                      />
+                      <div className="flex justify-between text-[10px] text-neutral-400 font-mono tabular-nums">
+                        <span>60%</span>
+                        <span>70% (рекомендуется)</span>
+                        <span>90%</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-semibold text-neutral-600 dark:text-neutral-300">
+                        Минимум очных матчей:
+                      </span>
+                      <div className="flex items-center gap-1 font-mono tabular-nums">
+                        {[3, 4, 5, 6].map((count) => (
+                          <button
+                            key={count}
+                            type="button"
+                            onClick={() => setFormData({ ...formData, minH2HMatches: count })}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-colors ${
+                              formData.minH2HMatches === count
+                                ? 'bg-amber-500/15 border-amber-500/50 text-amber-700 dark:text-amber-300'
+                                : 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
+                            }`}
+                          >
+                            {count}+
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <label className="flex items-center gap-3 p-3 bg-neutral-50 dark:bg-neutral-800/40 rounded-xl border border-neutral-200 dark:border-neutral-700/60 cursor-pointer hover:bg-neutral-100 dark:hover:bg-neutral-800/70 transition-colors">
                 <input
                   type="checkbox"

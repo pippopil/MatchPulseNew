@@ -339,3 +339,201 @@ export function generateMatchDynamicsData(match: MatchAnalysis): MatchDynamicsDa
     momentumShifts,
   };
 }
+
+export interface LiveOddsSnapshotRow {
+  id: string;
+  minute: number;
+  minuteLabel: string;
+  minutesAgoLabel: string;
+  homeWin: number;
+  draw: number;
+  awayWin: number;
+  homeDelta: number;
+  drawDelta: number;
+  awayDelta: number;
+  eventNote?: string;
+}
+
+export interface LiveLast30MinOddsData {
+  windowStartMinute: number;
+  windowEndMinute: number;
+  rows: LiveOddsSnapshotRow[];
+  netChange30m: {
+    homeWin: number;
+    draw: number;
+    awayWin: number;
+  };
+  currentOdds: {
+    homeWin: number;
+    draw: number;
+    awayWin: number;
+  };
+}
+
+function roundDelta(next: number, prev: number): number {
+  return Number((next - prev).toFixed(2));
+}
+
+/**
+ * Генерирует хронологию изменений коэффициентов П1 / Х / П2 за последние 30 минут лайв-матча
+ * с шагом 5 минут и привязкой к текущим котировкам и live-событиям матча.
+ */
+export function generateLiveLast30MinOdds(match: MatchAnalysis): LiveLast30MinOddsData {
+  const seed = hashSeed(`live30m-${match.id}-${match.homeTeam}-${match.awayTeam}`);
+  const currentMinute = Math.max(1, Math.min(95, match.liveMinute ?? 45));
+  const windowStartMinute = Math.max(0, currentMinute - 30);
+
+  // Базовые текущие коэффициенты (якорим к match.odds или текущей точке динамики)
+  const dynamics = generateMatchDynamicsData(match);
+  const targetHome = clampOdd(match.odds?.homeWin ?? dynamics.currentOdds.homeWin);
+  const targetDraw = clampOdd(match.odds?.draw ?? dynamics.currentOdds.draw);
+  const targetAway = clampOdd(match.odds?.awayWin ?? dynamics.currentOdds.awayWin);
+
+  // Формируем временные точки от windowStartMinute до currentMinute с шагом 5 минут
+  const marks: number[] = [];
+  for (let m = currentMinute; m >= windowStartMinute; m -= 5) {
+    marks.push(m);
+  }
+  if (marks[marks.length - 1] !== windowStartMinute) {
+    marks.push(windowStartMinute);
+  }
+  marks.reverse(); // возрастающий порядок [windowStart ... currentMinute]
+
+  const scoreDiff = (match.homeScore ?? 0) - (match.awayScore ?? 0);
+  const liveEvents = match.liveEvents ?? [];
+
+  // Идем назад от текущих котировок к старту 30-минутного окна, чтобы последний срез
+  // точно совпадал с актуальными котировками матча.
+  const chronologicalOdds: Array<{
+    minute: number;
+    homeWin: number;
+    draw: number;
+    awayWin: number;
+    eventNote?: string;
+  }> = new Array(marks.length);
+
+  let curH = targetHome;
+  let curD = targetDraw;
+  let curA = targetAway;
+
+  for (let i = marks.length - 1; i >= 0; i--) {
+    const minute = marks[i];
+    const prevMinute = i > 0 ? marks[i - 1] : Math.max(0, minute - 5);
+
+    const stepEvents = liveEvents.filter(
+      (ev) => ev.minute > prevMinute && ev.minute <= minute
+    );
+
+    let eventNote: string | undefined;
+    if (stepEvents.length > 0) {
+      eventNote = stepEvents
+        .map((ev) => {
+          const prefix =
+            ev.type === 'goal' || ev.type === 'penalty'
+              ? 'Гол'
+              : ev.type === 'red_card'
+              ? 'Удаление'
+              : 'ЖК';
+          return `${prefix} ${ev.minute}' (${ev.player})`;
+        })
+        .join(', ');
+    }
+
+    chronologicalOdds[i] = {
+      minute,
+      homeWin: curH,
+      draw: curD,
+      awayWin: curA,
+      eventNote,
+    };
+
+    if (i > 0) {
+      // Рассчитываем шаг изменения, произошедший между marks[i-1] -> marks[i]
+      let stepShiftH = (seededNoise(seed, 500 + minute) - 0.5) * 0.14;
+      let stepShiftD = (seededNoise(seed, 600 + minute) - 0.52) * 0.12;
+      let stepShiftA = -stepShiftH * 0.8 + (seededNoise(seed, 700 + minute) - 0.5) * 0.1;
+
+      // Естественный дрейф лайв-линии по текущему счету и времени
+      if (scoreDiff === 0) {
+        stepShiftD -= 0.05; // при ничьей кэф на X постепенно снижается
+        stepShiftH += 0.03;
+        stepShiftA += 0.04;
+      } else if (scoreDiff > 0) {
+        stepShiftH -= 0.04;
+        stepShiftA += 0.09;
+        stepShiftD += 0.04;
+      } else {
+        stepShiftA -= 0.04;
+        stepShiftH += 0.09;
+        stepShiftD += 0.04;
+      }
+
+      // Реакция линии на реальные события (голы / красные карточки)
+      for (const ev of stepEvents) {
+        if (ev.type === 'goal' || ev.type === 'penalty') {
+          if (ev.team === 'home') {
+            stepShiftH -= 0.32;
+            stepShiftA += 0.48;
+            stepShiftD += 0.18;
+          } else {
+            stepShiftA -= 0.34;
+            stepShiftH += 0.45;
+            stepShiftD += 0.18;
+          }
+        } else if (ev.type === 'red_card') {
+          if (ev.team === 'home') {
+            stepShiftH += 0.28;
+            stepShiftA -= 0.24;
+          } else {
+            stepShiftA += 0.28;
+            stepShiftH -= 0.24;
+          }
+        }
+      }
+
+      // Вычитаем шаг, чтобы получить значение коэффициентов на предыдущей точке marks[i-1]
+      curH = clampOdd(curH - stepShiftH);
+      curD = clampOdd(curD - stepShiftD);
+      curA = clampOdd(curA - stepShiftA);
+    }
+  }
+
+  // Формируем строки с дельтами относительно предыдущего среза
+  const rowsAsc: LiveOddsSnapshotRow[] = chronologicalOdds.map((point, idx) => {
+    const prev = idx > 0 ? chronologicalOdds[idx - 1] : null;
+    const diffMinutes = currentMinute - point.minute;
+
+    return {
+      id: `${match.id}_odds_${point.minute}`,
+      minute: point.minute,
+      minuteLabel: point.minute === 0 ? "Старт" : `${point.minute}'`,
+      minutesAgoLabel: diffMinutes === 0 ? 'Сейчас' : `−${diffMinutes} мин`,
+      homeWin: point.homeWin,
+      draw: point.draw,
+      awayWin: point.awayWin,
+      homeDelta: prev ? roundDelta(point.homeWin, prev.homeWin) : 0,
+      drawDelta: prev ? roundDelta(point.draw, prev.draw) : 0,
+      awayDelta: prev ? roundDelta(point.awayWin, prev.awayWin) : 0,
+      eventNote: point.eventNote,
+    };
+  });
+
+  const first = rowsAsc[0];
+  const last = rowsAsc[rowsAsc.length - 1];
+
+  return {
+    windowStartMinute,
+    windowEndMinute: currentMinute,
+    rows: [...rowsAsc].reverse(), // свежие сверху
+    netChange30m: {
+      homeWin: roundDelta(last.homeWin, first.homeWin),
+      draw: roundDelta(last.draw, first.draw),
+      awayWin: roundDelta(last.awayWin, first.awayWin),
+    },
+    currentOdds: {
+      homeWin: last.homeWin,
+      draw: last.draw,
+      awayWin: last.awayWin,
+    },
+  };
+}

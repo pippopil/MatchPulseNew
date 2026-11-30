@@ -10,7 +10,9 @@ import {
   getStoredTelegramConfig, 
   saveStoredTelegramConfig, 
   evaluateMatchForTelegramAlert, 
-  sendLiveGoalTelegramNotification 
+  sendLiveGoalTelegramNotification,
+  sendH2HDominanceTelegramAlert,
+  getH2HAlertKey
 } from './services/telegramService';
 import { Header } from './components/Header';
 import { FilterBar } from './components/FilterBar';
@@ -44,9 +46,10 @@ export default function App() {
     title: string;
     message: string;
   } | null>(null);
+  const [lastH2HAlertKey, setLastH2HAlertKey] = useState<string | null>(null);
 
   const [filters, setFilters] = useState<FilterState>({
-    sourceType: 'all',
+    sourceType: 'flashscore',
     status: 'all',
     timeRange: 'all',
     liveMinuteMin: 0,
@@ -101,7 +104,7 @@ export default function App() {
   const filteredMatches = useMemo(() => {
     return matches.filter((match) => {
       // 0. Source filter
-      if (filters.sourceType !== 'all' && match.sourceType && match.sourceType !== filters.sourceType) {
+      if (match.sourceType && match.sourceType !== filters.sourceType) {
         return false;
       }
 
@@ -165,6 +168,36 @@ export default function App() {
       });
     }
   }, [matches, telegramConfig]);
+
+  // Automated Telegram push notification when selected match has an abnormal H2H win rate
+  useEffect(() => {
+    if (!selectedMatch) return;
+    if (!telegramConfig.enabled || !telegramConfig.notifyOnH2HDominance) return;
+    if (!telegramConfig.botToken.trim() || !telegramConfig.chatId.trim()) return;
+
+    let cancelled = false;
+    sendH2HDominanceTelegramAlert(selectedMatch, telegramConfig)
+      .then((res) => {
+        if (!cancelled && res.sent && res.success) {
+          setLastH2HAlertKey(getH2HAlertKey(selectedMatch, res.analysis));
+          setRecentNotification({
+            id: String(Date.now()),
+            title: `Telegram Push · Аномалия H2H (${res.analysis.winRatePercent}%)`,
+            message: `${res.analysis.dominantTeam}: ${res.analysis.dominantWins} из ${res.analysis.totalMatches} побед в очных встречах против ${res.analysis.opponentTeam}. Сигнал отправлен в Telegram.`
+          });
+          setTimeout(() => {
+            setRecentNotification((prev) => (prev ? null : prev));
+          }, 6000);
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to dispatch selected-match H2H Telegram push:', err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedMatch, telegramConfig]);
 
   // Real-time loop (countdown & sync with parser)
   useEffect(() => {
@@ -249,14 +282,15 @@ export default function App() {
 
   const liveCount = matches.filter((m) => m.status === 'live').length;
 
-  const sourceNameDisplay = 
-    filters.sourceType === 'all'
-      ? 'Главный (все источники)'
-      : filters.sourceType === 'flashscore' || filters.sourceType === 'fonbet'
-      ? 'Источник 1'
-      : filters.sourceType === 'livescore'
-      ? 'Источник 3'
-      : 'Источник 4';
+  const sourceNames: Record<FilterState['sourceType'], string> = {
+    flashscore: 'Источник 1',
+    betboom: 'BetBoom',
+    fonbet: 'Fonbet',
+    sofascore: 'SofaScore',
+    livescore: 'Источник 3',
+    espn: 'Источник 4'
+  };
+  const sourceNameDisplay = sourceNames[filters.sourceType];
 
   return (
     <div className="min-h-screen bg-neutral-100 dark:bg-[#0B0F17] text-neutral-900 dark:text-neutral-100 transition-colors">
@@ -337,7 +371,12 @@ export default function App() {
               </span>
             </div>
 
-            <MatchDetail match={selectedMatch} />
+            <MatchDetail
+              match={selectedMatch}
+              telegramConfig={telegramConfig}
+              lastH2HAlertKey={lastH2HAlertKey}
+              onOpenTelegramSettings={() => setIsTelegramModalOpen(true)}
+            />
           </div>
         )}
 
@@ -361,7 +400,7 @@ export default function App() {
             }}
             onResetFilters={() => {
               setFilters({
-                sourceType: 'all',
+                sourceType: 'flashscore',
                 status: 'all',
                 timeRange: 'all',
                 liveMinuteMin: 0,
@@ -414,7 +453,7 @@ export default function App() {
 
       {/* Footer */}
       <footer className="mt-16 border-t border-neutral-200 dark:border-neutral-800 py-6 text-center text-xs text-neutral-500">
-        <p>MatchPulse Analytics · Парсер данных Fonbet & Flashscore · Расчет 15-минутных интервалов голов и H2H очных встреч</p>
+        <p>MatchPulse Analytics · Парсер данных BetBoom, Fonbet, SofaScore и Flashscore · Расчет 15-минутных интервалов голов и H2H очных встреч</p>
       </footer>
     </div>
   );

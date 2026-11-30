@@ -17,7 +17,7 @@ export default defineConfig(() => {
           server.middlewares.use('/api/matches', async (req, res) => {
             try {
               const reqUrl = new URL(req.url || '/', 'http://localhost');
-              const source = (reqUrl.searchParams.get('source') || 'all') as any;
+              const source = (reqUrl.searchParams.get('source') || 'flashscore') as any;
               const matches = await parseLiveAndUpcomingFootballMatches(source);
               res.setHeader('Content-Type', 'application/json');
               res.end(JSON.stringify(matches));
