@@ -18,6 +18,7 @@ import { DrawProbabilityAnalysisCard } from './DrawProbabilityAnalysisCard';
 import { FormIndexCard } from './FormIndexCard';
 import { TotalCardsAnalysisCard } from './TotalCardsAnalysisCard';
 import { MarginCalculatorCard } from './MarginCalculatorCard';
+import { XGPossessionHalvesChart } from './XGPossessionHalvesChart';
 import { formatMatchTime } from '../utils/timeFormat';
 import { buildBookmakerComparison } from '../services/bookmakerArbitrageService';
 import { analyzeTotalCorners } from '../services/cornersAnalysisService';
@@ -804,6 +805,9 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
             {/* Live Expected Goals (xG) & Realization Tracker for Live Matches */}
             {match.status === 'live' && <LiveExpectedGoalsCard match={match} />}
 
+            {/* Interactive xG vs Possession by Halves Chart */}
+            {match.status === 'live' && <XGPossessionHalvesChart match={match} />}
+
             {/* Dedicated First-Half Goal Probability Analysis */}
             <FirstHalfGoalAnalysisCard match={match} />
 
@@ -890,6 +894,7 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
         {activeTab === 'dynamics' && (
           <div className="space-y-6">
             <MatchDynamicsD3Chart match={match} />
+            <XGPossessionHalvesChart match={match} />
           </div>
         )}
 
@@ -935,6 +940,7 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
         {activeTab === 'xg' && (
           <div className="space-y-6">
             <LiveExpectedGoalsCard match={match} />
+            <XGPossessionHalvesChart match={match} />
             <ExpectedGoalsComparisonCard match={match} />
             <RecentGoalsComparisonCard match={match} />
             <TeamStreaksCard match={match} />
