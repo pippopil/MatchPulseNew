@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { MatchAnalysis } from '../types/football';
 import { formatMatchTime } from '../utils/timeFormat';
 import { evaluateLiveGoalSignal, LiveGoalSignal } from '../services/liveGoalSignalService';
-import { ChevronRight, Flame, ShieldAlert, Database, Timer, ArrowDownWideNarrow } from 'lucide-react';
+import { ChevronRight, Flame, ShieldAlert, Database, Timer, ArrowDownWideNarrow, Zap } from 'lucide-react';
 
 interface MatchListProps {
   matches: MatchAnalysis[];
@@ -389,9 +389,29 @@ export const MatchList: React.FC<MatchListProps> = ({
 
                   {/* Peak 15-min Interval */}
                   <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
-                    <span className="text-[11px] font-mono font-medium text-amber-700 dark:text-amber-300">
-                      {match.metrics.highestScoringInterval}
-                    </span>
+                    {(() => {
+                      const peak = match.metrics.highestScoringInterval || '';
+                      const isEarlyFirst = peak.startsWith('1-15') || peak.startsWith('16-30');
+                      const isEarlySecond = peak.startsWith('46-60');
+                      const isLate = peak.startsWith('76-90');
+                      const showZap = Boolean(match.metrics.earlyGoalAnalysis?.isFastGoalCandidate && (isEarlyFirst || isEarlySecond));
+                      const toneClass = isEarlyFirst
+                        ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                        : isEarlySecond
+                        ? 'text-sky-700 dark:text-sky-400 font-semibold'
+                        : isLate
+                        ? 'text-rose-700 dark:text-rose-400 font-medium'
+                        : 'text-amber-700 dark:text-amber-300 font-medium';
+                      return (
+                        <span
+                          className={`inline-flex items-center gap-0.5 text-[11px] font-mono ${toneClass}`}
+                          title={match.metrics.earlyGoalAnalysis?.archetypeLabel || 'Пиковый интервал'}
+                        >
+                          {showZap && <Zap className="w-3 h-3 shrink-0" />}
+                          <span>{peak}</span>
+                        </span>
+                      );
+                    })()}
                   </td>
 
                   {/* H2H Total Goals */}

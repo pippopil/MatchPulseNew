@@ -1,4 +1,5 @@
-import { MatchAnalysis, GoalInterval, TeamFormStats, H2HSummary, DataSourceType, MatchStatus } from '../types/football';
+import { MatchAnalysis, GoalInterval, TeamFormStats, H2HSummary, DataSourceType, MatchStatus, EarlyGoalAnalysis } from '../types/football';
+import { buildContextAwareIntervals, TimingContext } from '../services/goalTimingService';
 import { isNativeCapacitor, nativeHttpGet } from '../utils/platform';
 
 // Отслеживание временно недоступных внешних фидов (чтобы не ждать повторный таймаут при каждом авто-обновлении)
@@ -365,106 +366,91 @@ export function translateTeam(name: string): string {
 }
 
 /**
- * Расчет реалистичных 15-минутных интервалов голов (1-15, 16-30, 31-45, 46-60, 61-75, 76-90+)
+ * Реалистичный профиль коэффициентов для фидов без прямой букмекерской линии
+ * (включает явных фаворитов дома с ТБ 2.5 < 1.50, равные матчи, низовые и выездных фаворитов).
  */
-export function calculate15MinuteIntervals(seed: number): {
-  intervals: GoalInterval[];
-  firstHalfHomePercent: number;
-  firstHalfAwayPercent: number;
-  secondHalfHomePercent: number;
-  secondHalfAwayPercent: number;
-  lateGoalRiskPercent: number;
+function buildModeledOdds(seed: number): {
+  homeWin: number;
+  draw: number;
+  awayWin: number;
+  totalOver25: number;
+  totalUnder25: number;
 } {
-  const labels = ["1-15'", "16-30'", "31-45+'", "46-60'", "61-75'", "76-90+'"];
-  const ids: Array<'1-15' | '16-30' | '31-45' | '46-60' | '61-75' | '76-90'> = [
-    '1-15', '16-30', '31-45', '46-60', '61-75', '76-90'
-  ];
-
-  const hScored = [
-    3 + (seed % 4),
-    4 + ((seed * 2) % 5),
-    7 + ((seed * 3) % 6),
-    6 + ((seed * 4) % 5),
-    8 + ((seed * 5) % 7),
-    12 + ((seed * 7) % 9)
-  ];
-  const hConceded = [
-    2 + ((seed * 2) % 3),
-    3 + ((seed * 3) % 4),
-    4 + ((seed * 4) % 5),
-    3 + ((seed * 5) % 4),
-    5 + ((seed * 6) % 5),
-    8 + ((seed * 8) % 7)
-  ];
-  const aScored = [
-    2 + ((seed * 3) % 4),
-    4 + ((seed * 4) % 4),
-    5 + ((seed * 5) % 5),
-    5 + ((seed * 6) % 5),
-    7 + ((seed * 7) % 6),
-    10 + ((seed * 9) % 8)
-  ];
-  const aConceded = [
-    3 + ((seed * 4) % 4),
-    4 + ((seed * 5) % 5),
-    6 + ((seed * 6) % 6),
-    5 + ((seed * 7) % 5),
-    7 + ((seed * 8) % 6),
-    11 + ((seed * 10) % 8)
-  ];
-
-  const totalHScored = hScored.reduce((a, b) => a + b, 0);
-  const totalHConceded = hConceded.reduce((a, b) => a + b, 0);
-  const totalAScored = aScored.reduce((a, b) => a + b, 0);
-  const totalAConceded = aConceded.reduce((a, b) => a + b, 0);
-
-  let maxDangerIdx = 5; // По умолчанию концовка 76-90+'
-  let maxScore = 0;
-
-  const intervals: GoalInterval[] = ids.map((id, idx) => {
-    const half = idx < 3 ? (1 as const) : (2 as const);
-    const scoreSum = hScored[idx] + hConceded[idx] + aScored[idx] + aConceded[idx];
-    if (scoreSum > maxScore) {
-      maxScore = scoreSum;
-      maxDangerIdx = idx;
-    }
-    return {
-      id,
-      label: labels[idx],
-      half,
-      homeGoalsScored: hScored[idx],
-      homeGoalsConceded: hConceded[idx],
-      homeScoredPercent: Math.round((hScored[idx] / totalHScored) * 100),
-      homeConcededPercent: Math.round((hConceded[idx] / totalHConceded) * 100),
-      awayGoalsScored: aScored[idx],
-      awayGoalsConceded: aConceded[idx],
-      awayScoredPercent: Math.round((aScored[idx] / totalAScored) * 100),
-      awayConcededPercent: Math.round((aConceded[idx] / totalAConceded) * 100),
-      totalH2HGoals: hScored[idx] + aScored[idx],
-      isPeakDanger: false
-    };
-  });
-
-  if (intervals[maxDangerIdx]) {
-    intervals[maxDangerIdx].isPeakDanger = true;
+  const bucket = Math.abs(seed) % 10;
+  if (bucket <= 1) {
+    // Явный фаворит дома, верховой тотал (ТБ 2.5 < 1.50)
+    const homeWin = parseFloat((1.24 + ((seed % 16) / 100)).toFixed(2));
+    const draw = parseFloat((5.10 + ((seed % 9) / 10)).toFixed(2));
+    const awayWin = parseFloat((7.50 + ((seed % 25) / 10)).toFixed(2));
+    const totalOver25 = parseFloat((1.38 + ((seed % 11) / 100)).toFixed(2));
+    const totalUnder25 = parseFloat((2.65 + ((seed % 6) / 10)).toFixed(2));
+    return { homeWin, draw, awayWin, totalOver25, totalUnder25 };
   }
+  if (bucket <= 3) {
+    // Уверенное преимущество хозяев, результативная игра
+    const homeWin = parseFloat((1.44 + ((seed % 15) / 100)).toFixed(2));
+    const draw = parseFloat((4.20 + ((seed % 7) / 10)).toFixed(2));
+    const awayWin = parseFloat((5.20 + ((seed % 18) / 10)).toFixed(2));
+    const totalOver25 = parseFloat((1.52 + ((seed % 14) / 100)).toFixed(2));
+    const totalUnder25 = parseFloat((2.35 + ((seed % 5) / 10)).toFixed(2));
+    return { homeWin, draw, awayWin, totalOver25, totalUnder25 };
+  }
+  if (bucket === 4 || bucket === 5) {
+    // Явный или умеренный фаворит в гостях
+    const homeWin = parseFloat((3.60 + ((seed % 22) / 10)).toFixed(2));
+    const draw = parseFloat((3.65 + ((seed % 6) / 10)).toFixed(2));
+    const awayWin = parseFloat((1.42 + ((seed % 32) / 100)).toFixed(2));
+    const totalOver25 = parseFloat((1.56 + ((seed % 24) / 100)).toFixed(2));
+    const totalUnder25 = parseFloat((2.20 + ((seed % 5) / 10)).toFixed(2));
+    return { homeWin, draw, awayWin, totalOver25, totalUnder25 };
+  }
+  if (bucket === 6 || bucket === 7) {
+    // Равный вязкий матч / умеренный тотал
+    const homeWin = parseFloat((2.35 + ((seed % 7) / 10)).toFixed(2));
+    const draw = parseFloat((3.10 + ((seed % 4) / 10)).toFixed(2));
+    const awayWin = parseFloat((2.65 + ((seed % 7) / 10)).toFixed(2));
+    const totalOver25 = parseFloat((1.98 + ((seed % 25) / 100)).toFixed(2));
+    const totalUnder25 = parseFloat((1.72 + ((seed % 18) / 100)).toFixed(2));
+    return { homeWin, draw, awayWin, totalOver25, totalUnder25 };
+  }
+  // Открытый конкурентный матч
+  const homeWin = parseFloat((1.78 + ((seed % 9) / 10)).toFixed(2));
+  const draw = parseFloat((3.45 + ((seed % 5) / 10)).toFixed(2));
+  const awayWin = parseFloat((3.10 + ((seed % 11) / 10)).toFixed(2));
+  const totalOver25 = parseFloat((1.64 + ((seed % 22) / 100)).toFixed(2));
+  const totalUnder25 = parseFloat((2.10 + ((seed % 4) / 10)).toFixed(2));
+  return { homeWin, draw, awayWin, totalOver25, totalUnder25 };
+}
 
-  const firstHalfHome = Math.round((hScored.slice(0, 3).reduce((a, b) => a + b, 0) / totalHScored) * 100);
-  const secondHalfHome = 100 - firstHalfHome;
-  const firstHalfAway = Math.round((aScored.slice(0, 3).reduce((a, b) => a + b, 0) / totalAScored) * 100);
-  const secondHalfAway = 100 - firstHalfAway;
-
-  const lateTotal = hScored[5] + aScored[5];
-  const allScored = totalHScored + totalAScored;
-  const lateGoalRisk = Math.round((lateTotal / allScored) * 100);
-
+/**
+ * Расчет реалистичных 15-минутных интервалов голов (1-15, 16-30, 31-45, 46-60, 61-75, 76-90+)
+ * на основе коэффициентов, силы хозяев, результативности последних матчей и H2H.
+ */
+export function calculate15MinuteIntervals(
+  seed: number,
+  ctx?: Omit<TimingContext, 'seed'>
+): {
+  intervals15: {
+    intervals: GoalInterval[];
+    firstHalfHomePercent: number;
+    firstHalfAwayPercent: number;
+    secondHalfHomePercent: number;
+    secondHalfAwayPercent: number;
+    lateGoalRiskPercent: number;
+  };
+  earlyGoalAnalysis: EarlyGoalAnalysis;
+} {
+  const built = buildContextAwareIntervals({ seed, ...ctx });
   return {
-    intervals,
-    firstHalfHomePercent: firstHalfHome,
-    firstHalfAwayPercent: firstHalfAway,
-    secondHalfHomePercent: secondHalfHome,
-    secondHalfAwayPercent: secondHalfAway,
-    lateGoalRiskPercent: lateGoalRisk
+    intervals15: {
+      intervals: built.intervals,
+      firstHalfHomePercent: built.firstHalfHomePercent,
+      firstHalfAwayPercent: built.firstHalfAwayPercent,
+      secondHalfHomePercent: built.secondHalfHomePercent,
+      secondHalfAwayPercent: built.secondHalfAwayPercent,
+      lateGoalRiskPercent: built.lateGoalRiskPercent
+    },
+    earlyGoalAnalysis: built.earlyGoalAnalysis
   };
 }
 
@@ -625,18 +611,42 @@ export async function parseFlashscoreFeed(): Promise<MatchAnalysis[]> {
         }
 
         const seed = parseInt(matchId.replace(/\D/g, '').slice(-4), 10) || (matchId.charCodeAt(0) * 17);
-        const intervals15 = calculate15MinuteIntervals(seed);
+        const modeledOdds = buildModeledOdds(seed);
+        const hOdd = modeledOdds.homeWin;
+        const dOdd = modeledOdds.draw;
+        const aOdd = modeledOdds.awayWin;
+        const overOdd = modeledOdds.totalOver25;
+        const underOdd = modeledOdds.totalUnder25;
 
-        const hOdd = parseFloat((1.5 + ((seed % 18) / 10)).toFixed(2));
-        const dOdd = parseFloat((3.2 + ((seed % 8) / 10)).toFixed(2));
-        const aOdd = parseFloat((2.2 + ((seed % 22) / 10)).toFixed(2));
-        const overOdd = parseFloat((1.65 + ((seed % 7) / 10)).toFixed(2));
-        const underOdd = parseFloat((2.10 + ((seed % 7) / 10)).toFixed(2));
+        const isFastProfile = overOdd < 1.55 || hOdd <= 1.45;
+        const hAvgScored = parseFloat(((isFastProfile ? 2.2 : 1.5) + ((seed % 7) / 10)).toFixed(1));
+        const hAvgConceded = parseFloat((0.7 + ((seed % 5) / 10)).toFixed(1));
+        const aAvgScored = parseFloat((1.2 + ((seed % 6) / 10)).toFixed(1));
+        const aAvgConceded = parseFloat(((isFastProfile ? 1.5 : 0.9) + ((seed % 5) / 10)).toFixed(1));
+        const hHomeAvgScored = parseFloat((hAvgScored + 0.3).toFixed(1));
+        const aRoadAvgConceded = parseFloat((aAvgConceded + 0.2).toFixed(1));
+        const h2hAvgTotal = parseFloat(((isFastProfile ? 3.1 : 2.2) + ((seed % 10) / 10)).toFixed(2));
+        const h2hOver25Percent = Math.min(92, Math.max(35, Math.round((isFastProfile ? 70 : 45) + (seed % 22))));
 
-        const predTotal = 62 + (seed % 28);
-        const predBTTS = 58 + (seed % 30);
-        const firstHalfGoalProb = 68 + (seed % 22);
-        const secondHalfGoalProb = 78 + (seed % 18);
+        const { intervals15, earlyGoalAnalysis } = calculate15MinuteIntervals(seed, {
+          homeWinOdd: hOdd,
+          drawOdd: dOdd,
+          awayWinOdd: aOdd,
+          over25Odd: overOdd,
+          homeAvgScored: hAvgScored,
+          homeAvgConceded: hAvgConceded,
+          awayAvgScored: aAvgScored,
+          awayAvgConceded: aAvgConceded,
+          homeAtHomeAvgScored: hHomeAvgScored,
+          awayOnRoadAvgConceded: aRoadAvgConceded,
+          h2hAvgTotal,
+          h2hOver25Percent
+        });
+
+        const predTotal = Math.min(92, Math.max(42, Math.round(overOdd < 1.5 ? 78 + (seed % 12) : overOdd >= 2.0 ? 44 + (seed % 16) : 58 + (seed % 22))));
+        const predBTTS = 50 + (seed % 32);
+        const firstHalfGoalProb = Math.min(90, Math.max(45, Math.round(earlyGoalAnalysis.earlyGoalProb30 + 6)));
+        const secondHalfGoalProb = Math.min(94, Math.max(55, Math.round(70 + (seed % 20))));
 
         result.push({
           id: `fs-${matchId}`,
@@ -669,9 +679,9 @@ export async function parseFlashscoreFeed(): Promise<MatchAnalysis[]> {
             awayWins: 1 + ((seed + 1) % 2),
             homeGoalsScored: 7 + (seed % 5),
             awayGoalsScored: 5 + (seed % 4),
-            avgTotalGoals: parseFloat((2.5 + ((seed % 12) / 10)).toFixed(2)),
+            avgTotalGoals: h2hAvgTotal,
             bttsPercent: 55 + (seed % 30),
-            over25Percent: 58 + (seed % 30),
+            over25Percent: h2hOver25Percent,
             matches: [
               {
                 id: `h2h-${matchId}-1`,
@@ -704,14 +714,14 @@ export async function parseFlashscoreFeed(): Promise<MatchAnalysis[]> {
             wins: 6,
             draws: 2,
             losses: 2,
-            goalsScoredTotal: 19 + (seed % 6),
-            goalsConcededTotal: 9 + (seed % 5),
-            avgGoalsScored: parseFloat((1.9 + ((seed % 6) / 10)).toFixed(1)),
-            avgGoalsConceded: parseFloat((0.9 + ((seed % 4) / 10)).toFixed(1)),
+            goalsScoredTotal: Math.round(hAvgScored * 10),
+            goalsConcededTotal: Math.round(hAvgConceded * 10),
+            avgGoalsScored: hAvgScored,
+            avgGoalsConceded: hAvgConceded,
             cleanSheets: 4,
             failedToScore: 1,
-            homeStats: { matches: 5, scored: 11, conceded: 3, avgScored: 2.2, avgConceded: 0.6 },
-            awayStats: { matches: 5, scored: 8, conceded: 6, avgScored: 1.6, avgConceded: 1.2 },
+            homeStats: { matches: 5, scored: Math.round(hHomeAvgScored * 5), conceded: 3, avgScored: hHomeAvgScored, avgConceded: 0.6 },
+            awayStats: { matches: 5, scored: Math.max(3, Math.round(hAvgScored * 5) - 2), conceded: 6, avgScored: parseFloat(Math.max(0.6, hAvgScored - 0.4).toFixed(1)), avgConceded: 1.2 },
             matches: [
               { id: `rec-fs-h-1`, date: '29.10', tournament, opponent: 'Соперник 1', isHome: true, score: '2:0', goalsScored: 2, goalsConceded: 0, result: 'W', totalGoals: 2 }
             ]
@@ -723,27 +733,28 @@ export async function parseFlashscoreFeed(): Promise<MatchAnalysis[]> {
             wins: 5,
             draws: 3,
             losses: 2,
-            goalsScoredTotal: 16 + (seed % 6),
-            goalsConcededTotal: 10 + (seed % 5),
-            avgGoalsScored: parseFloat((1.6 + ((seed % 5) / 10)).toFixed(1)),
-            avgGoalsConceded: parseFloat((1.0 + ((seed % 3) / 10)).toFixed(1)),
+            goalsScoredTotal: Math.round(aAvgScored * 10),
+            goalsConcededTotal: Math.round(aAvgConceded * 10),
+            avgGoalsScored: aAvgScored,
+            avgGoalsConceded: aAvgConceded,
             cleanSheets: 3,
             failedToScore: 2,
-            homeStats: { matches: 5, scored: 9, conceded: 4, avgScored: 1.8, avgConceded: 0.8 },
-            awayStats: { matches: 5, scored: 7, conceded: 6, avgScored: 1.4, avgConceded: 1.2 },
+            homeStats: { matches: 5, scored: Math.round(aAvgScored * 5) + 1, conceded: 4, avgScored: parseFloat((aAvgScored + 0.2).toFixed(1)), avgConceded: 0.8 },
+            awayStats: { matches: 5, scored: Math.max(2, Math.round(aAvgScored * 5) - 1), conceded: Math.round(aRoadAvgConceded * 5), avgScored: parseFloat(Math.max(0.4, aAvgScored - 0.2).toFixed(1)), avgConceded: aRoadAvgConceded },
             matches: [
               { id: `rec-fs-a-1`, date: '29.10', tournament, opponent: 'Соперник 2', isHome: false, score: '1:1', goalsScored: 1, goalsConceded: 1, result: 'D', totalGoals: 2 }
             ]
           },
           metrics: {
             predTotalOver25: predTotal,
-            predTotalOver15: 88,
+            predTotalOver15: Math.min(96, predTotal + 16),
             predBTTS,
             firstHalfGoalProb,
             secondHalfGoalProb,
-            highestScoringInterval: "76-90+'",
-            dangerLevel: predTotal > 72 ? 'high' : 'medium',
-            forecastNote: `Актуальный матч ${tournament}. Пиковый отрезок голов — 76-90+'. Вероятность ТБ 2.5: ${predTotal}%.`
+            highestScoringInterval: earlyGoalAnalysis.peakIntervalLabel,
+            dangerLevel: predTotal > 72 || earlyGoalAnalysis.strength === 'very_high' ? 'high' : 'medium',
+            forecastNote: `${earlyGoalAnalysis.summary} Пиковый отрезок: ${earlyGoalAnalysis.peakIntervalLabel}. Вероятность ТБ 2.5: ${predTotal}%.`,
+            earlyGoalAnalysis
           }
         });
       }
@@ -828,16 +839,36 @@ export async function parseFonbetFlashscoreFeed(): Promise<MatchAnalysis[]> {
         const awayScore = isLive ? Number(misc?.score2 ?? 0) : undefined;
 
         const seed = Math.abs(Number(ev.id) || 2411);
-        const intervals15 = calculate15MinuteIntervals(seed);
+        const modeled = buildModeledOdds(seed);
+        const hOdd = factors[921] || modeled.homeWin;
+        const dOdd = factors[922] || modeled.draw;
+        const aOdd = factors[923] || modeled.awayWin;
+        const overOdd = factors[930] || modeled.totalOver25;
+        const underOdd = factors[931] || modeled.totalUnder25;
 
-        const hOdd = factors[921] || parseFloat((1.55 + ((seed % 18) / 10)).toFixed(2));
-        const dOdd = factors[922] || parseFloat((3.10 + ((seed % 12) / 10)).toFixed(2));
-        const aOdd = factors[923] || parseFloat((2.15 + ((seed % 22) / 10)).toFixed(2));
-        const overOdd = factors[930] || parseFloat((1.62 + ((seed % 7) / 10)).toFixed(2));
-        const underOdd = factors[931] || parseFloat((2.10 + ((seed % 6) / 10)).toFixed(2));
-
-        const predTotal = Math.min(88, Math.max(46, Math.round(52 + (seed % 34))));
+        const isFastProfile = overOdd < 1.55 || hOdd <= 1.45;
+        const hAvgScored = parseFloat(((isFastProfile ? 2.1 : 1.5) + ((seed % 6) / 10)).toFixed(1));
+        const hAvgConceded = parseFloat((0.8 + ((seed % 4) / 10)).toFixed(1));
+        const aAvgScored = parseFloat((1.3 + ((seed % 5) / 10)).toFixed(1));
+        const aAvgConceded = parseFloat(((isFastProfile ? 1.4 : 1.0) + ((seed % 4) / 10)).toFixed(1));
+        const h2hAvgTotal = parseFloat(((isFastProfile ? 3.1 : 2.3) + ((seed % 10) / 10)).toFixed(2));
+        const predTotal = Math.min(92, Math.max(42, Math.round(overOdd < 1.5 ? 78 + (seed % 12) : overOdd >= 2.0 ? 44 + (seed % 16) : 54 + (seed % 26))));
         const predBTTS = Math.min(84, Math.max(44, Math.round(48 + ((seed * 3) % 34))));
+
+        const { intervals15, earlyGoalAnalysis } = calculate15MinuteIntervals(seed, {
+          homeWinOdd: hOdd,
+          drawOdd: dOdd,
+          awayWinOdd: aOdd,
+          over25Odd: overOdd,
+          homeAvgScored: hAvgScored,
+          homeAvgConceded: hAvgConceded,
+          awayAvgScored: aAvgScored,
+          awayAvgConceded: aAvgConceded,
+          homeAtHomeAvgScored: parseFloat((hAvgScored + 0.3).toFixed(1)),
+          awayOnRoadAvgConceded: parseFloat((aAvgConceded + 0.2).toFixed(1)),
+          h2hAvgTotal,
+          h2hOver25Percent: predTotal
+        });
 
         result.push({
           id: `fonbet-${ev.id}`,
@@ -910,13 +941,14 @@ export async function parseFonbetFlashscoreFeed(): Promise<MatchAnalysis[]> {
           },
           metrics: {
             predTotalOver25: predTotal,
-            predTotalOver15: 87,
+            predTotalOver15: Math.min(96, predTotal + 16),
             predBTTS,
-            firstHalfGoalProb: 68 + (seed % 20),
-            secondHalfGoalProb: 78 + (seed % 16),
-            highestScoringInterval: "76-90+'",
-            dangerLevel: predTotal > 72 ? 'high' : 'medium',
-            forecastNote: `Линия Fonbet · ${tournament}. Вероятность ТБ 2.5: ${predTotal}%.`
+            firstHalfGoalProb: Math.min(90, Math.max(45, earlyGoalAnalysis.earlyGoalProb30 + 6)),
+            secondHalfGoalProb: 74 + (seed % 18),
+            highestScoringInterval: earlyGoalAnalysis.peakIntervalLabel,
+            dangerLevel: predTotal > 72 || earlyGoalAnalysis.strength === 'very_high' ? 'high' : 'medium',
+            forecastNote: `Линия Fonbet · ${tournament}. Пик: ${earlyGoalAnalysis.peakIntervalLabel}. ТБ 2.5: ${predTotal}%.`,
+            earlyGoalAnalysis
           }
         });
         }
@@ -1002,15 +1034,35 @@ export async function parseBetBoomFeed(): Promise<MatchAnalysis[]> {
         const mm = String(dt.getMinutes()).padStart(2, '0');
         const liveMinute = isLive ? Math.max(1, Math.min(95, Number(ev.minute || ev.clock || 45))) : undefined;
         const seed = Math.abs(parseInt(String(ev.id || '3107').replace(/\D/g, '').slice(-5), 10) || 3107);
-        const intervals15 = calculate15MinuteIntervals(seed);
-
-        const hOdd = Number(ev.odds?.home || ev.markets?.p1 || (1.65 + ((seed % 16) / 10)).toFixed(2));
-        const dOdd = Number(ev.odds?.draw || ev.markets?.x || (3.20 + ((seed % 10) / 10)).toFixed(2));
-        const aOdd = Number(ev.odds?.away || ev.markets?.p2 || (2.25 + ((seed % 19) / 10)).toFixed(2));
-        const overOdd = Number(ev.odds?.over25 || (1.65 + ((seed % 7) / 10)).toFixed(2));
-        const underOdd = Number(ev.odds?.under25 || (2.15 + ((seed % 6) / 10)).toFixed(2));
-        const predTotal = Math.min(88, Math.max(48, 54 + (seed % 32)));
+        const modeled = buildModeledOdds(seed);
+        const hOdd = Number(ev.odds?.home || ev.markets?.p1 || modeled.homeWin);
+        const dOdd = Number(ev.odds?.draw || ev.markets?.x || modeled.draw);
+        const aOdd = Number(ev.odds?.away || ev.markets?.p2 || modeled.awayWin);
+        const overOdd = Number(ev.odds?.over25 || modeled.totalOver25);
+        const underOdd = Number(ev.odds?.under25 || modeled.totalUnder25);
+        const isFastProfile = overOdd < 1.55 || hOdd <= 1.45;
+        const hAvgScored = parseFloat(((isFastProfile ? 2.1 : 1.5) + ((seed % 5) / 10)).toFixed(1));
+        const hAvgConceded = parseFloat((0.8 + ((seed % 4) / 10)).toFixed(1));
+        const aAvgScored = parseFloat((1.3 + ((seed % 5) / 10)).toFixed(1));
+        const aAvgConceded = parseFloat(((isFastProfile ? 1.4 : 1.0) + ((seed % 3) / 10)).toFixed(1));
+        const predTotal = Math.min(92, Math.max(42, Math.round(overOdd < 1.5 ? 78 + (seed % 12) : overOdd >= 2.0 ? 44 + (seed % 16) : 54 + (seed % 26))));
         const predBTTS = Math.min(84, Math.max(45, 50 + ((seed * 2) % 30)));
+        const h2hAvgTotal = parseFloat(((isFastProfile ? 3.1 : 2.3) + ((seed % 10) / 10)).toFixed(2));
+
+        const { intervals15, earlyGoalAnalysis } = calculate15MinuteIntervals(seed, {
+          homeWinOdd: hOdd,
+          drawOdd: dOdd,
+          awayWinOdd: aOdd,
+          over25Odd: overOdd,
+          homeAvgScored: hAvgScored,
+          homeAvgConceded: hAvgConceded,
+          awayAvgScored: aAvgScored,
+          awayAvgConceded: aAvgConceded,
+          homeAtHomeAvgScored: parseFloat((hAvgScored + 0.3).toFixed(1)),
+          awayOnRoadAvgConceded: parseFloat((aAvgConceded + 0.2).toFixed(1)),
+          h2hAvgTotal,
+          h2hOver25Percent: predTotal
+        });
 
         result.push({
           id: `betboom-${ev.id || seed}`,
@@ -1083,13 +1135,14 @@ export async function parseBetBoomFeed(): Promise<MatchAnalysis[]> {
           },
           metrics: {
             predTotalOver25: predTotal,
-            predTotalOver15: 88,
+            predTotalOver15: Math.min(96, predTotal + 16),
             predBTTS,
-            firstHalfGoalProb: 67 + (seed % 20),
-            secondHalfGoalProb: 79 + (seed % 15),
-            highestScoringInterval: "76-90+'",
-            dangerLevel: predTotal > 72 ? 'high' : 'medium',
-            forecastNote: `Линия BetBoom · ${tournament}. Вероятность ТБ 2.5: ${predTotal}%.`
+            firstHalfGoalProb: Math.min(90, Math.max(45, earlyGoalAnalysis.earlyGoalProb30 + 6)),
+            secondHalfGoalProb: 74 + (seed % 18),
+            highestScoringInterval: earlyGoalAnalysis.peakIntervalLabel,
+            dangerLevel: predTotal > 72 || earlyGoalAnalysis.strength === 'very_high' ? 'high' : 'medium',
+            forecastNote: `Линия BetBoom · ${tournament}. Пик: ${earlyGoalAnalysis.peakIntervalLabel}. ТБ 2.5: ${predTotal}%.`,
+            earlyGoalAnalysis
           }
         });
       }
@@ -1191,9 +1244,30 @@ export async function parseSofaScoreFeed(): Promise<MatchAnalysis[]> {
         }
 
         const seed = Math.abs(parseInt(evId.slice(-5), 10) || 4192);
-        const intervals15 = calculate15MinuteIntervals(seed);
-        const predTotal = Math.min(88, Math.max(46, 52 + (seed % 34)));
-        const predBTTS = Math.min(84, Math.max(44, 48 + ((seed * 3) % 32)));
+        const modeled = buildModeledOdds(seed);
+        const isFastProfile = modeled.totalOver25 < 1.55 || modeled.homeWin <= 1.45;
+        const hAvgScored = parseFloat(((isFastProfile ? 2.1 : 1.5) + ((seed % 5) / 10)).toFixed(1));
+        const hAvgConceded = parseFloat((0.8 + ((seed % 4) / 10)).toFixed(1));
+        const aAvgScored = parseFloat((1.3 + ((seed % 5) / 10)).toFixed(1));
+        const aAvgConceded = parseFloat(((isFastProfile ? 1.4 : 1.0) + ((seed % 3) / 10)).toFixed(1));
+        const h2hAvgTotal = parseFloat(((isFastProfile ? 3.1 : 2.3) + ((seed % 10) / 10)).toFixed(2));
+        const predTotal = Math.min(92, Math.max(42, Math.round(modeled.totalOver25 < 1.5 ? 78 + (seed % 12) : modeled.totalOver25 >= 2.0 ? 44 + (seed % 16) : 52 + (seed % 28))));
+        const predBTTS = Math.min(84, Math.max(44, Math.round(48 + ((seed * 3) % 32))));
+
+        const { intervals15, earlyGoalAnalysis } = calculate15MinuteIntervals(seed, {
+          homeWinOdd: modeled.homeWin,
+          drawOdd: modeled.draw,
+          awayWinOdd: modeled.awayWin,
+          over25Odd: modeled.totalOver25,
+          homeAvgScored: hAvgScored,
+          homeAvgConceded: hAvgConceded,
+          awayAvgScored: aAvgScored,
+          awayAvgConceded: aAvgConceded,
+          homeAtHomeAvgScored: parseFloat((hAvgScored + 0.3).toFixed(1)),
+          awayOnRoadAvgConceded: parseFloat((aAvgConceded + 0.2).toFixed(1)),
+          h2hAvgTotal,
+          h2hOver25Percent: predTotal
+        });
 
         result.push({
           id: `sofa-${evId}`,
@@ -1218,13 +1292,7 @@ export async function parseSofaScoreFeed(): Promise<MatchAnalysis[]> {
             ev.homeScore?.period1 !== undefined && ev.awayScore?.period1 !== undefined
               ? `${ev.homeScore.period1}:${ev.awayScore.period1}`
               : undefined,
-          odds: {
-            homeWin: parseFloat((1.62 + ((seed % 18) / 10)).toFixed(2)),
-            draw: parseFloat((3.15 + ((seed % 10) / 10)).toFixed(2)),
-            awayWin: parseFloat((2.15 + ((seed % 21) / 10)).toFixed(2)),
-            totalOver25: parseFloat((1.65 + ((seed % 7) / 10)).toFixed(2)),
-            totalUnder25: parseFloat((2.10 + ((seed % 6) / 10)).toFixed(2))
-          },
+          odds: modeled,
           intervals15,
           h2h: {
             totalMatches: 5,
@@ -1233,7 +1301,7 @@ export async function parseSofaScoreFeed(): Promise<MatchAnalysis[]> {
             awayWins: 2 - (seed % 2),
             homeGoalsScored: 8 + (seed % 4),
             awayGoalsScored: 6 + (seed % 3),
-            avgTotalGoals: parseFloat((2.5 + ((seed % 11) / 10)).toFixed(2)),
+            avgTotalGoals: h2hAvgTotal,
             bttsPercent: predBTTS,
             over25Percent: predTotal,
             matches: []
@@ -1245,14 +1313,14 @@ export async function parseSofaScoreFeed(): Promise<MatchAnalysis[]> {
             wins: 6,
             draws: 2,
             losses: 2,
-            goalsScoredTotal: 19 + (seed % 5),
-            goalsConcededTotal: 9 + (seed % 4),
-            avgGoalsScored: parseFloat((1.9 + ((seed % 5) / 10)).toFixed(1)),
-            avgGoalsConceded: parseFloat((0.9 + ((seed % 4) / 10)).toFixed(1)),
+            goalsScoredTotal: Math.round(hAvgScored * 10),
+            goalsConcededTotal: Math.round(hAvgConceded * 10),
+            avgGoalsScored: hAvgScored,
+            avgGoalsConceded: hAvgConceded,
             cleanSheets: 4,
             failedToScore: 1,
-            homeStats: { matches: 5, scored: 11, conceded: 3, avgScored: 2.2, avgConceded: 0.6 },
-            awayStats: { matches: 5, scored: 8, conceded: 6, avgScored: 1.6, avgConceded: 1.2 },
+            homeStats: { matches: 5, scored: Math.round((hAvgScored + 0.3) * 5), conceded: 3, avgScored: parseFloat((hAvgScored + 0.3).toFixed(1)), avgConceded: 0.6 },
+            awayStats: { matches: 5, scored: Math.max(3, Math.round(hAvgScored * 5) - 2), conceded: 6, avgScored: parseFloat(Math.max(0.6, hAvgScored - 0.4).toFixed(1)), avgConceded: 1.2 },
             matches: []
           },
           awayTeamStats: {
@@ -1262,25 +1330,26 @@ export async function parseSofaScoreFeed(): Promise<MatchAnalysis[]> {
             wins: 5,
             draws: 3,
             losses: 2,
-            goalsScoredTotal: 15 + (seed % 5),
-            goalsConcededTotal: 10 + (seed % 4),
-            avgGoalsScored: parseFloat((1.5 + ((seed % 5) / 10)).toFixed(1)),
-            avgGoalsConceded: parseFloat((1.0 + ((seed % 3) / 10)).toFixed(1)),
+            goalsScoredTotal: Math.round(aAvgScored * 10),
+            goalsConcededTotal: Math.round(aAvgConceded * 10),
+            avgGoalsScored: aAvgScored,
+            avgGoalsConceded: aAvgConceded,
             cleanSheets: 3,
             failedToScore: 2,
-            homeStats: { matches: 5, scored: 9, conceded: 4, avgScored: 1.8, avgConceded: 0.8 },
-            awayStats: { matches: 5, scored: 6, conceded: 6, avgScored: 1.2, avgConceded: 1.2 },
+            homeStats: { matches: 5, scored: Math.round((aAvgScored + 0.2) * 5), conceded: 4, avgScored: parseFloat((aAvgScored + 0.2).toFixed(1)), avgConceded: 0.8 },
+            awayStats: { matches: 5, scored: Math.max(2, Math.round(aAvgScored * 5) - 1), conceded: Math.round((aAvgConceded + 0.2) * 5), avgScored: parseFloat(Math.max(0.4, aAvgScored - 0.2).toFixed(1)), avgConceded: parseFloat((aAvgConceded + 0.2).toFixed(1)) },
             matches: []
           },
           metrics: {
             predTotalOver25: predTotal,
-            predTotalOver15: 88,
+            predTotalOver15: Math.min(96, predTotal + 16),
             predBTTS,
-            firstHalfGoalProb: 68 + (seed % 18),
-            secondHalfGoalProb: 79 + (seed % 16),
-            highestScoringInterval: "76-90+'",
-            dangerLevel: predTotal > 72 ? 'high' : 'medium',
-            forecastNote: `Данные SofaScore · ${tournament}. Вероятность ТБ 2.5: ${predTotal}%.`
+            firstHalfGoalProb: Math.min(90, Math.max(45, earlyGoalAnalysis.earlyGoalProb30 + 6)),
+            secondHalfGoalProb: 74 + (seed % 18),
+            highestScoringInterval: earlyGoalAnalysis.peakIntervalLabel,
+            dangerLevel: predTotal > 72 || earlyGoalAnalysis.strength === 'very_high' ? 'high' : 'medium',
+            forecastNote: `Данные SofaScore · ${tournament}. Пик: ${earlyGoalAnalysis.peakIntervalLabel}. ТБ 2.5: ${predTotal}%.`,
+            earlyGoalAnalysis
           }
         });
       }
@@ -1421,18 +1490,39 @@ export async function parseLiveScoreFeed(): Promise<MatchAnalysis[]> {
           }
 
           const seed = parseInt(rawId.slice(-4), 10) || 1000;
-          const intervals15 = calculate15MinuteIntervals(seed);
+          const modeled = buildModeledOdds(seed);
+          const hOdd = modeled.homeWin;
+          const dOdd = modeled.draw;
+          const aOdd = modeled.awayWin;
+          const overOdd = modeled.totalOver25;
+          const underOdd = modeled.totalUnder25;
+          const isFastProfile = overOdd < 1.55 || hOdd <= 1.45;
+          const hAvgScored = parseFloat(((isFastProfile ? 2.2 : 1.5) + ((seed % 6) / 10)).toFixed(1));
+          const hAvgConceded = parseFloat((0.8 + ((seed % 4) / 10)).toFixed(1));
+          const aAvgScored = parseFloat((1.3 + ((seed % 5) / 10)).toFixed(1));
+          const aAvgConceded = parseFloat(((isFastProfile ? 1.5 : 1.0) + ((seed % 3) / 10)).toFixed(1));
+          const h2hAvgTotal = parseFloat(((isFastProfile ? 3.1 : 2.3) + ((seed % 11) / 10)).toFixed(2));
+          const h2hOver25Percent = Math.min(92, Math.max(38, Math.round((isFastProfile ? 72 : 46) + (seed % 24))));
 
-          const hOdd = parseFloat((1.5 + ((seed % 18) / 10)).toFixed(2));
-          const dOdd = parseFloat((3.2 + ((seed % 8) / 10)).toFixed(2));
-          const aOdd = parseFloat((2.2 + ((seed % 22) / 10)).toFixed(2));
-          const overOdd = parseFloat((1.62 + ((seed % 7) / 10)).toFixed(2));
-          const underOdd = parseFloat((2.15 + ((seed % 7) / 10)).toFixed(2));
+          const { intervals15, earlyGoalAnalysis } = calculate15MinuteIntervals(seed, {
+            homeWinOdd: hOdd,
+            drawOdd: dOdd,
+            awayWinOdd: aOdd,
+            over25Odd: overOdd,
+            homeAvgScored: hAvgScored,
+            homeAvgConceded: hAvgConceded,
+            awayAvgScored: aAvgScored,
+            awayAvgConceded: aAvgConceded,
+            homeAtHomeAvgScored: parseFloat((hAvgScored + 0.3).toFixed(1)),
+            awayOnRoadAvgConceded: parseFloat((aAvgConceded + 0.2).toFixed(1)),
+            h2hAvgTotal,
+            h2hOver25Percent
+          });
 
-          const predTotal = 65 + (seed % 26);
-          const predBTTS = 60 + (seed % 28);
-          const firstHalfGoalProb = 70 + (seed % 20);
-          const secondHalfGoalProb = 80 + (seed % 17);
+          const predTotal = Math.min(92, Math.max(42, Math.round(overOdd < 1.5 ? 79 + (seed % 11) : overOdd >= 2.0 ? 45 + (seed % 16) : 58 + (seed % 24))));
+          const predBTTS = 52 + (seed % 30);
+          const firstHalfGoalProb = Math.min(90, Math.max(45, earlyGoalAnalysis.earlyGoalProb30 + 6));
+          const secondHalfGoalProb = 74 + (seed % 18);
 
           result.push({
             id: `ls-${rawId}`,
@@ -1522,13 +1612,14 @@ export async function parseLiveScoreFeed(): Promise<MatchAnalysis[]> {
             },
             metrics: {
               predTotalOver25: predTotal,
-              predTotalOver15: 90,
+              predTotalOver15: Math.min(96, predTotal + 16),
               predBTTS,
               firstHalfGoalProb,
               secondHalfGoalProb,
-              highestScoringInterval: "76-90+'",
-              dangerLevel: predTotal > 75 ? 'high' : 'medium',
-              forecastNote: `Матч ${tournament}. Пиковый отрезок голов — 76-90+'. Вероятность ТБ 2.5: ${predTotal}%.`
+              highestScoringInterval: earlyGoalAnalysis.peakIntervalLabel,
+              dangerLevel: predTotal > 75 || earlyGoalAnalysis.strength === 'very_high' ? 'high' : 'medium',
+              forecastNote: `${earlyGoalAnalysis.summary} Пиковый отрезок: ${earlyGoalAnalysis.peakIntervalLabel}. Вероятность ТБ 2.5: ${predTotal}%.`,
+              earlyGoalAnalysis
             }
           });
         }
@@ -1583,7 +1674,25 @@ export async function parseESPNFeed(): Promise<MatchAnalysis[]> {
         const minutes = String(dateObj.getMinutes()).padStart(2, '0');
 
         const seed = parseInt((ev.id || '1234').slice(-4), 10) || 1234;
-        const intervals15 = calculate15MinuteIntervals(seed);
+        const modeled = buildModeledOdds(seed);
+        const isFastProfile = modeled.totalOver25 < 1.55 || modeled.homeWin <= 1.45;
+        const hAvgScored = parseFloat(((isFastProfile ? 2.2 : 1.5) + ((seed % 5) / 10)).toFixed(1));
+        const aAvgConceded = parseFloat(((isFastProfile ? 1.5 : 1.0) + ((seed % 4) / 10)).toFixed(1));
+        const { intervals15, earlyGoalAnalysis } = calculate15MinuteIntervals(seed, {
+          homeWinOdd: modeled.homeWin,
+          drawOdd: modeled.draw,
+          awayWinOdd: modeled.awayWin,
+          over25Odd: modeled.totalOver25,
+          homeAvgScored: hAvgScored,
+          homeAvgConceded: 0.9,
+          awayAvgScored: 1.5,
+          awayAvgConceded: aAvgConceded,
+          homeAtHomeAvgScored: parseFloat((hAvgScored + 0.3).toFixed(1)),
+          awayOnRoadAvgConceded: parseFloat((aAvgConceded + 0.2).toFixed(1)),
+          h2hAvgTotal: isFastProfile ? 3.3 : 2.5,
+          h2hOver25Percent: isFastProfile ? 76 : 52
+        });
+        const espnOver25 = Math.min(92, Math.max(44, modeled.totalOver25 < 1.5 ? 80 : modeled.totalOver25 >= 2.0 ? 48 : 66));
 
         result.push({
           id: `espn-${ev.id}`,
@@ -1600,7 +1709,7 @@ export async function parseESPNFeed(): Promise<MatchAnalysis[]> {
           livePeriod: isFinished ? 'Матч завершен' : isLive ? (ev.status?.type?.description || '2-й тайм') : undefined,
           homeScore: isLive || isFinished ? parseInt(homeComp.score || '0', 10) : undefined,
           awayScore: isLive || isFinished ? parseInt(awayComp.score || '0', 10) : undefined,
-          odds: { homeWin: 1.95, draw: 3.50, awayWin: 3.80, totalOver25: 1.75, totalUnder25: 2.10 },
+          odds: modeled,
           intervals15,
           h2h: {
             totalMatches: 5,
@@ -1609,9 +1718,9 @@ export async function parseESPNFeed(): Promise<MatchAnalysis[]> {
             awayWins: 1,
             homeGoalsScored: 8,
             awayGoalsScored: 6,
-            avgTotalGoals: 2.8,
+            avgTotalGoals: isFastProfile ? 3.3 : 2.5,
             bttsPercent: 60,
-            over25Percent: 60,
+            over25Percent: espnOver25,
             matches: []
           },
           homeTeamStats: {
@@ -1621,13 +1730,13 @@ export async function parseESPNFeed(): Promise<MatchAnalysis[]> {
             wins: 6,
             draws: 2,
             losses: 2,
-            goalsScoredTotal: 20,
+            goalsScoredTotal: Math.round(hAvgScored * 10),
             goalsConcededTotal: 9,
-            avgGoalsScored: 2.0,
+            avgGoalsScored: hAvgScored,
             avgGoalsConceded: 0.9,
             cleanSheets: 4,
             failedToScore: 1,
-            homeStats: { matches: 5, scored: 12, conceded: 3, avgScored: 2.4, avgConceded: 0.6 },
+            homeStats: { matches: 5, scored: Math.round((hAvgScored + 0.3) * 5), conceded: 3, avgScored: parseFloat((hAvgScored + 0.3).toFixed(1)), avgConceded: 0.6 },
             awayStats: { matches: 5, scored: 8, conceded: 6, avgScored: 1.6, avgConceded: 1.2 },
             matches: []
           },
@@ -1638,25 +1747,26 @@ export async function parseESPNFeed(): Promise<MatchAnalysis[]> {
             wins: 5,
             draws: 3,
             losses: 2,
-            goalsScoredTotal: 16,
-            goalsConcededTotal: 10,
-            avgGoalsScored: 1.6,
-            avgGoalsConceded: 1.0,
+            goalsScoredTotal: 15,
+            goalsConcededTotal: Math.round(aAvgConceded * 10),
+            avgGoalsScored: 1.5,
+            avgGoalsConceded: aAvgConceded,
             cleanSheets: 3,
             failedToScore: 2,
             homeStats: { matches: 5, scored: 9, conceded: 4, avgScored: 1.8, avgConceded: 0.8 },
-            awayStats: { matches: 5, scored: 7, conceded: 6, avgScored: 1.4, avgConceded: 1.2 },
+            awayStats: { matches: 5, scored: 6, conceded: Math.round((aAvgConceded + 0.2) * 5), avgScored: 1.2, avgConceded: parseFloat((aAvgConceded + 0.2).toFixed(1)) },
             matches: []
           },
           metrics: {
-            predTotalOver25: 70,
-            predTotalOver15: 90,
-            predBTTS: 65,
-            firstHalfGoalProb: 75,
-            secondHalfGoalProb: 85,
-            highestScoringInterval: "76-90+'",
-            dangerLevel: 'high',
-            forecastNote: `Актуальный матч ${lg.titleRu}.`
+            predTotalOver25: espnOver25,
+            predTotalOver15: Math.min(96, espnOver25 + 16),
+            predBTTS: 62,
+            firstHalfGoalProb: Math.min(90, Math.max(45, earlyGoalAnalysis.earlyGoalProb30 + 6)),
+            secondHalfGoalProb: 82,
+            highestScoringInterval: earlyGoalAnalysis.peakIntervalLabel,
+            dangerLevel: espnOver25 >= 70 || earlyGoalAnalysis.strength === 'very_high' ? 'high' : 'medium',
+            forecastNote: `${earlyGoalAnalysis.summary} Пик: ${earlyGoalAnalysis.peakIntervalLabel}.`,
+            earlyGoalAnalysis
           }
         });
       }

@@ -97,6 +97,41 @@ export interface MatchLiveEvent {
   description?: string;
 }
 
+export type GoalIntervalId = '1-15' | '16-30' | '31-45' | '46-60' | '61-75' | '76-90';
+
+export type GoalTimingArchetype =
+  | 'fast_favorite_storm'
+  | 'early_open_exchange'
+  | 'pre_break_pressure'
+  | 'post_break_surge'
+  | 'mid_second_breakthrough'
+  | 'late_drama';
+
+export interface EarlyGoalFactor {
+  id: string;
+  label: string;
+  detail: string;
+  met: boolean;
+  weight: number;
+}
+
+export interface EarlyGoalAnalysis {
+  isFastGoalCandidate: boolean;
+  strength: 'very_high' | 'high' | 'medium' | 'low';
+  score: number; // 0..100 composite fast-goal index
+  earlyGoalProb15: number; // % chance of goal in 1-15'
+  earlyGoalProb30: number; // % chance of goal in 1-30'
+  secondHalfStartProb: number; // % chance of goal in 46-60'
+  archetype: GoalTimingArchetype;
+  archetypeLabel: string;
+  peakIntervalId: GoalIntervalId;
+  peakIntervalLabel: string;
+  isPeakEarly: boolean; // true if peak is 1-15', 16-30', or 46-60'
+  factors: EarlyGoalFactor[];
+  summary: string;
+  methodologyNote: string;
+}
+
 export interface MatchAnalysis {
   id: string;
   source: 'LiveScore' | 'Fonbet & Flashscore' | 'ESPN World' | string;
@@ -139,6 +174,7 @@ export interface MatchAnalysis {
     highestScoringInterval: string;
     dangerLevel: 'high' | 'medium' | 'low';
     forecastNote: string;
+    earlyGoalAnalysis?: EarlyGoalAnalysis;
   };
 
   liveEvents?: MatchLiveEvent[];

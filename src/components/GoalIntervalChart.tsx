@@ -12,7 +12,8 @@ import {
   Cell, 
   ReferenceLine 
 } from 'recharts';
-import { Activity, Clock, BarChart3, Database, Flame, CheckCircle2 } from 'lucide-react';
+import { Activity, Clock, BarChart3, Database, Flame, CheckCircle2, Circle, Zap, Info } from 'lucide-react';
+import { analyzeEarlyGoalForMatch } from '../services/goalTimingService';
 
 interface GoalIntervalChartProps {
   match: MatchAnalysis;
@@ -35,6 +36,60 @@ export const GoalIntervalChart: React.FC<GoalIntervalChartProps> = ({ match }) =
   const awayMatchesCount = match.awayTeamStats?.matchesPlayed || 10;
   const h2hMatchesCount = match.h2h?.totalMatches || 4;
   const totalSampleMatches = homeMatchesCount + awayMatchesCount + h2hMatchesCount;
+
+  const earlyAnalysis = match.metrics.earlyGoalAnalysis || analyzeEarlyGoalForMatch(match);
+  const peakLabel = earlyAnalysis.peakIntervalLabel || match.metrics.highestScoringInterval;
+
+  const getPeakTone = (label: string) => {
+    if (label.startsWith('1-15') || label.startsWith('16-30')) {
+      return {
+        barHex: '#10b981',
+        cardBg: 'bg-emerald-500/10 border-emerald-500/25',
+        labelText: 'text-emerald-700 dark:text-emerald-400',
+        valueText: 'text-emerald-700 dark:text-emerald-300',
+        badgeClass: 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300',
+        dotClass: 'bg-emerald-500',
+        rowClass: 'bg-emerald-50/40 dark:bg-emerald-950/10',
+        hint: 'Ранний гол (1-й тайм)',
+      };
+    }
+    if (label.startsWith('46-60')) {
+      return {
+        barHex: '#0ea5e9',
+        cardBg: 'bg-sky-500/10 border-sky-500/25',
+        labelText: 'text-sky-700 dark:text-sky-400',
+        valueText: 'text-sky-700 dark:text-sky-300',
+        badgeClass: 'bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300',
+        dotClass: 'bg-sky-500',
+        rowClass: 'bg-sky-50/40 dark:bg-sky-950/10',
+        hint: 'Старт 2-го тайма',
+      };
+    }
+    if (label.startsWith('76-90')) {
+      return {
+        barHex: '#f43f5e',
+        cardBg: 'bg-rose-500/10 border-rose-500/25',
+        labelText: 'text-rose-700 dark:text-rose-400',
+        valueText: 'text-rose-700 dark:text-rose-300',
+        badgeClass: 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300',
+        dotClass: 'bg-rose-500',
+        rowClass: 'bg-rose-50/40 dark:bg-rose-950/10',
+        hint: 'Концовка матча',
+      };
+    }
+    return {
+      barHex: '#f59e0b',
+      cardBg: 'bg-amber-500/10 border-amber-500/25',
+      labelText: 'text-amber-700 dark:text-amber-400',
+      valueText: 'text-amber-700 dark:text-amber-300',
+      badgeClass: 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300',
+      dotClass: 'bg-amber-500',
+      rowClass: 'bg-amber-50/40 dark:bg-amber-950/10',
+      hint: 'Середина / перед перерывом',
+    };
+  };
+
+  const peakTone = getPeakTone(peakLabel);
 
   // Подготовка данных для Recharts
   const chartData = intervals.map((interval) => {
@@ -223,7 +278,8 @@ export const GoalIntervalChart: React.FC<GoalIntervalChartProps> = ({ match }) =
                   {chartData.map((entry, index) => (
                     <Cell 
                       key={`cell-${index}`} 
-                      fill={entry.isPeakDanger ? '#f59e0b' : '#10b981'} 
+                      fill={entry.isPeakDanger ? peakTone.barHex : '#64748b'} 
+                      fillOpacity={entry.isPeakDanger ? 1 : 0.7}
                     />
                   ))}
                 </Bar>
@@ -285,12 +341,14 @@ export const GoalIntervalChart: React.FC<GoalIntervalChartProps> = ({ match }) =
           {chartMode === 'probability' ? (
             <>
               <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs bg-emerald-500 inline-block" />
+                <span className="w-3 h-3 rounded-xs bg-slate-500/70 inline-block" />
                 <span>Базовая вероятность гола</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-xs bg-amber-500 inline-block" />
-                <span className="font-semibold text-amber-600 dark:text-amber-400">Пиковый интервал матча</span>
+                <span className={`w-3 h-3 rounded-xs inline-block ${peakTone.dotClass}`} />
+                <span className={`font-semibold ${peakTone.labelText}`}>
+                  Пик матча: {peakLabel} ({peakTone.hint})
+                </span>
               </div>
             </>
           ) : (
@@ -324,21 +382,113 @@ export const GoalIntervalChart: React.FC<GoalIntervalChartProps> = ({ match }) =
           </div>
         </div>
 
-        <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-lg">
-          <div className="text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
-            <Activity className="w-3.5 h-3.5" />
-            Опасная концовка (76-90+')
+        <div className="p-3 bg-neutral-50 dark:bg-neutral-900/60 border border-neutral-200 dark:border-neutral-800 rounded-lg">
+          <div className="text-xs text-neutral-500 dark:text-neutral-400 flex items-center gap-1.5">
+            <Activity className="w-3.5 h-3.5 text-rose-500" />
+            Доля голов в концовке (76-90+')
           </div>
-          <div className="mt-1 text-sm font-bold font-mono tabular-nums text-amber-700 dark:text-amber-300">
+          <div className="mt-1 text-sm font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100">
             {lateGoalRiskPercent}% всех мячей
           </div>
         </div>
 
-        <div className="p-3 bg-neutral-50 dark:bg-neutral-900/60 border border-neutral-200 dark:border-neutral-800 rounded-lg">
-          <div className="text-xs text-neutral-500 dark:text-neutral-400">Пиковый интервал</div>
-          <div className="mt-1 text-sm font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-            {match.metrics.highestScoringInterval}
+        <div className={`p-3 border rounded-lg ${peakTone.cardBg}`}>
+          <div className={`text-xs flex items-center gap-1.5 ${peakTone.labelText}`}>
+            {earlyAnalysis.isPeakEarly ? <Zap className="w-3.5 h-3.5" /> : <Flame className="w-3.5 h-3.5" />}
+            Пиковый интервал
           </div>
+          <div className={`mt-1 text-sm font-bold font-mono tabular-nums ${peakTone.valueText}`}>
+            {peakLabel}
+          </div>
+        </div>
+      </div>
+
+      {/* Early / Fast Goal Analysis Card */}
+      <div className={`p-4 rounded-xl border space-y-3 ${
+        earlyAnalysis.isFastGoalCandidate
+          ? 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/60'
+          : 'bg-neutral-50 dark:bg-neutral-900/50 border-neutral-200 dark:border-neutral-800'
+      }`}>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 text-sm font-bold text-neutral-900 dark:text-neutral-100">
+              <Zap className={`w-4 h-4 shrink-0 ${earlyAnalysis.isFastGoalCandidate ? 'text-emerald-500' : 'text-neutral-400'}`} />
+              <span>Анализ быстрого гола (старт таймов)</span>
+            </div>
+            <div className="text-xs text-neutral-600 dark:text-neutral-400">
+              Сценарий: <span className="font-semibold text-neutral-900 dark:text-neutral-100">{earlyAnalysis.archetypeLabel}</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-neutral-500 dark:text-neutral-400">Индекс быстрого гола:</span>
+            <span className={`font-mono tabular-nums font-bold text-sm px-2.5 py-0.5 rounded-md ${
+              earlyAnalysis.strength === 'very_high'
+                ? 'bg-emerald-600 text-white'
+                : earlyAnalysis.strength === 'high'
+                ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                : earlyAnalysis.strength === 'medium'
+                ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                : 'bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300'
+            }`}>
+              {earlyAnalysis.score} / 100
+            </span>
+          </div>
+        </div>
+
+        {/* Start-of-half probability tiles */}
+        <div className="grid grid-cols-3 gap-2.5">
+          <div className="p-2.5 rounded-lg bg-white/80 dark:bg-neutral-900/80 border border-neutral-200/80 dark:border-neutral-800 text-center">
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400">Гол 1–15'</div>
+            <div className="mt-0.5 text-base font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+              {earlyAnalysis.earlyGoalProb15}%
+            </div>
+          </div>
+          <div className="p-2.5 rounded-lg bg-white/80 dark:bg-neutral-900/80 border border-neutral-200/80 dark:border-neutral-800 text-center">
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400">Гол 1–30'</div>
+            <div className="mt-0.5 text-base font-bold font-mono tabular-nums text-neutral-900 dark:text-neutral-100">
+              {earlyAnalysis.earlyGoalProb30}%
+            </div>
+          </div>
+          <div className="p-2.5 rounded-lg bg-white/80 dark:bg-neutral-900/80 border border-neutral-200/80 dark:border-neutral-800 text-center">
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400">Гол 46–60'</div>
+            <div className="mt-0.5 text-base font-bold font-mono tabular-nums text-sky-600 dark:text-sky-400">
+              {earlyAnalysis.secondHalfStartProb}%
+            </div>
+          </div>
+        </div>
+
+        <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">
+          {earlyAnalysis.summary}
+        </p>
+
+        {/* Transparent Factor Checklist */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+          {earlyAnalysis.factors.map((f) => (
+            <div
+              key={f.id}
+              className="flex items-start gap-2 text-xs p-2 rounded-md bg-white/60 dark:bg-neutral-900/50 border border-neutral-200/60 dark:border-neutral-800/70"
+            >
+              {f.met ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
+              ) : (
+                <Circle className="w-3.5 h-3.5 text-neutral-300 dark:text-neutral-600 shrink-0 mt-0.5" />
+              )}
+              <div className="min-w-0">
+                <div className={`font-medium leading-tight ${f.met ? 'text-neutral-900 dark:text-neutral-100' : 'text-neutral-500 dark:text-neutral-400'}`}>
+                  {f.label}
+                </div>
+                <div className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400 mt-0.5">
+                  {f.detail}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex items-start gap-1.5 text-[11px] text-neutral-500 dark:text-neutral-400 pt-1 border-t border-neutral-200/60 dark:border-neutral-800/70">
+          <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-neutral-400" />
+          <span>{earlyAnalysis.methodologyNote}</span>
         </div>
       </div>
 
@@ -372,13 +522,13 @@ export const GoalIntervalChart: React.FC<GoalIntervalChartProps> = ({ match }) =
               <tr
                 key={row.id}
                 className={`hover:bg-neutral-50 dark:hover:bg-neutral-800/40 transition-colors ${
-                  row.isPeakDanger ? 'bg-amber-50/40 dark:bg-amber-950/10' : ''
+                  row.isPeakDanger ? peakTone.rowClass : ''
                 }`}
               >
                 <td className="py-2 px-3 font-semibold font-sans text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
                   {row.label}
                   {row.isPeakDanger && (
-                    <span className="w-2 h-2 rounded-full bg-amber-500 inline-block animate-pulse" />
+                    <span className={`w-2 h-2 rounded-full inline-block animate-pulse ${peakTone.dotClass}`} />
                   )}
                 </td>
                 <td className="py-2 px-3 text-neutral-500 font-sans">
@@ -387,8 +537,8 @@ export const GoalIntervalChart: React.FC<GoalIntervalChartProps> = ({ match }) =
                 <td className="py-2 px-3 text-center">
                   <span className={`px-2 py-0.5 rounded font-bold ${
                     row.isPeakDanger 
-                      ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300' 
-                      : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                      ? peakTone.badgeClass
+                      : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300'
                   }`}>
                     {row.goalProbability}%
                   </span>

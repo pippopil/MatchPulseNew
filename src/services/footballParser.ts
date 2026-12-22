@@ -1,5 +1,6 @@
 import { MatchAnalysis, GoalInterval, H2HSummary, TeamFormStats, MatchStatus, DataSourceType } from '../types/football';
 import { parseLiveAndUpcomingFootballMatches } from '../server/realFootballParser';
+import { buildContextAwareIntervals } from './goalTimingService';
 import { isNativeCapacitor, loadCachedMatches, saveCachedMatches } from '../utils/platform';
 
 /**
@@ -93,7 +94,7 @@ function getTodayKickoff(hours: number, minutes: number = 0): string {
  * Базовый набор РЕАЛЬНЫХ матчей на сегодня (Лига Чемпионов, Лига Европы, АФК и топ-турниры)
  */
 export function getInitialMatchData(): MatchAnalysis[] {
-  return [
+  const rawMatches: MatchAnalysis[] = [
     {
       id: 'match-real-401912613',
       source: 'Источник 1',
@@ -667,6 +668,43 @@ export function getInitialMatchData(): MatchAnalysis[] {
       }
     }
   ];
+
+  // Dynamically compute realistic 15-min intervals & early-goal profiles for every initial match
+  return rawMatches.map((m, idx) => {
+    const seed = 101 + idx * 37;
+    const built = buildContextAwareIntervals({
+      seed,
+      homeWinOdd: m.odds?.homeWin,
+      drawOdd: m.odds?.draw,
+      awayWinOdd: m.odds?.awayWin,
+      over25Odd: m.odds?.totalOver25,
+      homeAvgScored: m.homeTeamStats?.avgGoalsScored,
+      homeAvgConceded: m.homeTeamStats?.avgGoalsConceded,
+      awayAvgScored: m.awayTeamStats?.avgGoalsScored,
+      awayAvgConceded: m.awayTeamStats?.avgGoalsConceded,
+      homeAtHomeAvgScored: m.homeTeamStats?.homeStats?.avgScored,
+      awayOnRoadAvgConceded: m.awayTeamStats?.awayStats?.avgConceded,
+      h2hAvgTotal: m.h2h?.avgTotalGoals,
+      h2hOver25Percent: m.h2h?.over25Percent,
+    });
+
+    return {
+      ...m,
+      intervals15: {
+        intervals: built.intervals,
+        firstHalfHomePercent: built.firstHalfHomePercent,
+        firstHalfAwayPercent: built.firstHalfAwayPercent,
+        secondHalfHomePercent: built.secondHalfHomePercent,
+        secondHalfAwayPercent: built.secondHalfAwayPercent,
+        lateGoalRiskPercent: built.lateGoalRiskPercent,
+      },
+      metrics: {
+        ...m.metrics,
+        highestScoringInterval: built.earlyGoalAnalysis.peakIntervalLabel,
+        earlyGoalAnalysis: built.earlyGoalAnalysis,
+      },
+    };
+  });
 }
 
 const SOURCE_LABELS: Record<DataSourceType, string> = {
