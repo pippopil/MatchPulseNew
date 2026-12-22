@@ -43,6 +43,7 @@ export interface LiveXGAnalysis {
   totalExpectedGoals: number;
   totalActualGoals: number;
   overdueGoalSignal: string;
+  dataQuality?: 'real' | 'partial' | 'estimated';
 }
 
 function hashSeed(input: string): number {
@@ -324,6 +325,52 @@ export function buildLiveXGAnalysis(match: MatchAnalysis): LiveXGAnalysis {
   const home = buildTeamStats('home');
   const away = buildTeamStats('away');
 
+  // If real live statistics from the feed exist, override synthetic counts with actual values
+  const ls = match.liveStats;
+  let dataQuality: 'real' | 'partial' | 'estimated' = 'estimated';
+
+  if (ls?.isReal) {
+    const hasRealXg = ls.homeXg !== undefined && ls.awayXg !== undefined;
+    const hasRealShots = ls.homeShots !== undefined && ls.awayShots !== undefined;
+    const hasRealSot = ls.homeShotsOnTarget !== undefined && ls.awayShotsOnTarget !== undefined;
+
+    if (hasRealShots) {
+      home.shotsTotal = Math.max(actualHomeGoals, Math.round(ls.homeShots!));
+      away.shotsTotal = Math.max(actualAwayGoals, Math.round(ls.awayShots!));
+    }
+    if (hasRealSot) {
+      home.shotsOnTarget = Math.max(actualHomeGoals, Math.round(ls.homeShotsOnTarget!));
+      away.shotsOnTarget = Math.max(actualAwayGoals, Math.round(ls.awayShotsOnTarget!));
+    }
+    if (hasRealXg) {
+      home.expectedGoals = Number(Math.max(0, ls.homeXg!).toFixed(2));
+      away.expectedGoals = Number(Math.max(0, ls.awayXg!).toFixed(2));
+      dataQuality = 'real';
+    } else if (hasRealShots || hasRealSot) {
+      // Honest shot-based xG estimate derived from real shots/SoT (no PRNG)
+      const hSot = home.shotsOnTarget;
+      const aSot = away.shotsOnTarget;
+      const hOff = Math.max(0, home.shotsTotal - hSot);
+      const aOff = Math.max(0, away.shotsTotal - aSot);
+      home.expectedGoals = Number((hSot * 0.24 + hOff * 0.05).toFixed(2));
+      away.expectedGoals = Number((aSot * 0.24 + aOff * 0.05).toFixed(2));
+      dataQuality = 'partial';
+    }
+
+    home.performanceDelta = Number((home.actualGoals - home.expectedGoals).toFixed(2));
+    away.performanceDelta = Number((away.actualGoals - away.expectedGoals).toFixed(2));
+    home.conversionEfficiencyPct =
+      home.expectedGoals > 0.05 ? Math.round((home.actualGoals / home.expectedGoals) * 100) : 0;
+    away.conversionEfficiencyPct =
+      away.expectedGoals > 0.05 ? Math.round((away.actualGoals / away.expectedGoals) * 100) : 0;
+    const hf = classifyFinishing(home.performanceDelta);
+    const af = classifyFinishing(away.performanceDelta);
+    home.finishingStatus = hf.status;
+    home.finishingLabel = hf.label;
+    away.finishingStatus = af.status;
+    away.finishingLabel = af.label;
+  }
+
   // Формируем предметный live-вывод по расхождению xG и реализации
   let overdueGoalSignal = '';
   const mostUnderperforming =
@@ -355,5 +402,6 @@ export function buildLiveXGAnalysis(match: MatchAnalysis): LiveXGAnalysis {
     totalExpectedGoals: Number((home.expectedGoals + away.expectedGoals).toFixed(2)),
     totalActualGoals: actualHomeGoals + actualAwayGoals,
     overdueGoalSignal,
+    dataQuality,
   };
 }

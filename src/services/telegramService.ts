@@ -1,5 +1,6 @@
 import { TelegramConfig, MatchAnalysis, H2HDominanceAnalysis } from '../types/football';
 import { fetchWithTimeout, isNativeCapacitor, nativeHttpPost } from '../utils/platform';
+import { evaluateLiveGoalSignal } from './liveGoalSignalService';
 
 const TELEGRAM_CONFIG_KEY = 'matchpulse_telegram_config';
 
@@ -349,23 +350,28 @@ export async function evaluateMatchForTelegramAlert(
   const isLive = match.status === 'live';
   const liveMinute = match.liveMinute || 0;
 
-  // 1. Алерт по опасной концовке матча (76-90+')
+  // 1. Алерт по опасной концовке матча (76-90+') с учётом стоп-факторов и конфлюенции
   if (config.notifyOnLatePressure && isLive && liveMinute >= 76 && liveMinute <= 90) {
-    const alertKey = `${matchId}_late_danger`;
-    if (!sentAlerts.has(alertKey)) {
-      sentAlerts.add(alertKey);
+    const liveSig = evaluateLiveGoalSignal(match);
+    // Отсекаем ложные тревоги при удалениях, разгроме, застое и слабом подтверждении
+    if (!liveSig.blockedByStopFactor && liveSig.confluenceCount >= 3) {
+      const alertKey = `${matchId}_late_danger`;
+      if (!sentAlerts.has(alertKey)) {
+        sentAlerts.add(alertKey);
 
-      const text = [
-        `🔥 <b>СИГНАЛ: Опасная концовка матча (76-90+')</b>`,
-        `🏆 ${match.tournament}`,
-        `⚔️ <b>${match.homeTeam}</b> ${match.homeScore ?? 0} : ${match.awayScore ?? 0} <b>${match.awayTeam}</b>`,
-        `⏱ Минута: <b>${liveMinute}'</b>`,
-        `📈 Риск гола в концовке: <b>${match.intervals15.lateGoalRiskPercent}%</b>`,
-        `🎯 Вероятность гола: <b>${match.metrics.predTotalOver25}%</b>`,
-        `<i>MatchPulse Live Alerts</i>`
-      ].join('\n');
+        const text = [
+          `🔥 <b>СИГНАЛ: Опасная концовка матча (76-90+')</b>`,
+          `🏆 ${match.tournament}`,
+          `⚔️ <b>${match.homeTeam}</b> ${match.homeScore ?? 0} : ${match.awayScore ?? 0} <b>${match.awayTeam}</b>`,
+          `⏱ Минута: <b>${liveMinute}'</b>`,
+          `✅ Подтверждений: <b>${liveSig.confluenceCount}/4</b> (${liveSig.hasRealStats ? 'LIVE-стат' : 'Оценка'})`,
+          `📈 Шанс гола в 15′: <b>${liveSig.next15MinGoalProb}%</b> · Риск концовки: <b>${match.intervals15.lateGoalRiskPercent}%</b>`,
+          liveSig.rollingWindow.hasHistory ? `📊 Динамика: ${liveSig.rollingWindow.summary}` : `🎯 Вероятность ТБ 2.5: <b>${match.metrics.predTotalOver25}%</b>`,
+          `<i>MatchPulse Live Alerts (Строгий фильтр)</i>`
+        ].join('\n');
 
-      await sendTelegramMessage(config.botToken, config.chatId, text);
+        await sendTelegramMessage(config.botToken, config.chatId, text);
+      }
     }
   }
 

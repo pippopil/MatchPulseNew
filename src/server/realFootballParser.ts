@@ -1,4 +1,4 @@
-import { MatchAnalysis, GoalInterval, TeamFormStats, H2HSummary, DataSourceType, MatchStatus, EarlyGoalAnalysis } from '../types/football';
+import { MatchAnalysis, GoalInterval, TeamFormStats, H2HSummary, DataSourceType, MatchStatus, EarlyGoalAnalysis, LiveMatchStats, OddsMovement } from '../types/football';
 import { buildContextAwareIntervals, TimingContext } from '../services/goalTimingService';
 import { isNativeCapacitor, nativeHttpGet } from '../utils/platform';
 
@@ -1779,6 +1779,235 @@ export async function parseESPNFeed(): Promise<MatchAnalysis[]> {
 let cachedMatches: { [key: string]: { time: number; data: MatchAnalysis[] } } = {};
 const CACHE_TTL_MS = 10000; // 10 seconds
 
+// Real live statistics cache (per match, 25s TTL) & opening odds tracker
+const liveStatsCache = new Map<string, { time: number; stats: LiveMatchStats }>();
+const LIVE_STATS_TTL_MS = 25000;
+const openingOver25Map = new Map<string, number>();
+
+function parseStatNumber(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const s = String(raw).replace('%', '').replace(',', '.').trim();
+  if (!s) return undefined;
+  const n = Number.parseFloat(s);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+async function fetchSofaScoreRealStats(sofaEventId: string): Promise<LiveMatchStats | null> {
+  if (!sofaEventId || isFeedCoolingDown('sofascore_stats')) return null;
+  try {
+    const res = await smartFetch(
+      `https://api.sofascore.com/api/v1/event/${sofaEventId}/statistics`,
+      {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          'Accept': 'application/json'
+        }
+      },
+      1800
+    );
+    if (!res || !res.ok) {
+      if (res && (res.status === 403 || res.status === 429)) {
+        markFeedCooldown('sofascore_stats');
+      }
+      return null;
+    }
+    const data = await res.json();
+    const groups: any[] = data?.statistics?.[0]?.groups || [];
+    const stats: LiveMatchStats = {
+      isReal: false,
+      source: 'SofaScore Stats',
+      updatedAt: Date.now()
+    };
+
+    let foundAny = false;
+    for (const g of groups) {
+      const items: any[] = Array.isArray(g?.statisticsItems) ? g.statisticsItems : [];
+      for (const item of items) {
+        const key = String(item?.key || item?.name || '').toLowerCase();
+        const hv = parseStatNumber(item?.homeValue ?? item?.home);
+        const av = parseStatNumber(item?.awayValue ?? item?.away);
+        if (hv === undefined && av === undefined) continue;
+
+        if (key === 'ballpossession' || key.includes('possession')) {
+          stats.homePossession = hv;
+          stats.awayPossession = av;
+          foundAny = true;
+        } else if (key === 'totalshotsongoal' || key === 'totalshots' || key === 'shots') {
+          stats.homeShots = hv;
+          stats.awayShots = av;
+          foundAny = true;
+        } else if (key === 'shotsongoal' || key === 'shotsontarget') {
+          stats.homeShotsOnTarget = hv;
+          stats.awayShotsOnTarget = av;
+          foundAny = true;
+        } else if (key === 'cornerkicks' || key.includes('corner')) {
+          stats.homeCorners = hv;
+          stats.awayCorners = av;
+          foundAny = true;
+        } else if (key === 'expectedgoals' || key === 'xg') {
+          stats.homeXg = hv;
+          stats.awayXg = av;
+          foundAny = true;
+        } else if (key === 'redcards' || key === 'red cards') {
+          stats.homeRedCards = hv;
+          stats.awayRedCards = av;
+          foundAny = true;
+        } else if (key === 'yellowcards' || key === 'yellow cards') {
+          stats.homeYellowCards = hv;
+          stats.awayYellowCards = av;
+          foundAny = true;
+        } else if (key === 'dangerousattacks' || key === 'bigchancecreated' || key === 'touchesinpenaltyarea') {
+          stats.homeDangerousAttacks = Math.max(stats.homeDangerousAttacks ?? 0, hv ?? 0);
+          stats.awayDangerousAttacks = Math.max(stats.awayDangerousAttacks ?? 0, av ?? 0);
+          foundAny = true;
+        }
+      }
+    }
+
+    if (!foundAny) return null;
+    stats.isReal = true;
+    return stats;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchEspnRealStats(espnEventId: string): Promise<LiveMatchStats | null> {
+  if (!espnEventId) return null;
+  try {
+    const res = await smartFetch(
+      `https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=${encodeURIComponent(espnEventId)}`,
+      { headers: { 'User-Agent': 'Mozilla/5.0' } },
+      2000
+    );
+    if (!res || !res.ok) return null;
+    const data = await res.json();
+    const teams: any[] = data?.boxscore?.teams || [];
+    if (teams.length < 2) return null;
+
+    const homeTeamBox = teams.find((t: any) => t?.homeAway === 'home') || teams[0];
+    const awayTeamBox = teams.find((t: any) => t?.homeAway === 'away') || teams[1];
+
+    const readMap = (teamBox: any): Record<string, number> => {
+      const m: Record<string, number> = {};
+      for (const s of teamBox?.statistics || []) {
+        const name = String(s?.name || '').toLowerCase();
+        const val = parseStatNumber(s?.displayValue ?? s?.value);
+        if (val !== undefined) m[name] = val;
+      }
+      return m;
+    };
+
+    const hm = readMap(homeTeamBox);
+    const am = readMap(awayTeamBox);
+
+    const hasReal =
+      hm.totalshots !== undefined ||
+      hm.shotsongoal !== undefined ||
+      hm.woncorners !== undefined ||
+      hm.possessionpct !== undefined;
+
+    if (!hasReal) return null;
+
+    return {
+      isReal: true,
+      source: 'ESPN Live Stats',
+      updatedAt: Date.now(),
+      homeShots: hm.totalshots,
+      awayShots: am.totalshots,
+      homeShotsOnTarget: hm.shotsongoal,
+      awayShotsOnTarget: am.shotsongoal,
+      homeCorners: hm.woncorners,
+      awayCorners: am.woncorners,
+      homePossession: hm.possessionpct,
+      awayPossession: am.possessionpct,
+      homeRedCards: hm.redcards ?? 0,
+      awayRedCards: am.redcards ?? 0,
+      homeYellowCards: hm.yellowcards ?? 0,
+      awayYellowCards: am.yellowcards ?? 0
+    };
+  } catch {
+    return null;
+  }
+}
+
+function attachOddsMovementAndEventCards(match: MatchAnalysis): void {
+  // Track over 2.5 odds movement inside runtime
+  if (match.odds?.totalOver25) {
+    const current = match.odds.totalOver25;
+    let opening = openingOver25Map.get(match.id);
+    if (opening === undefined) {
+      opening = current;
+      openingOver25Map.set(match.id, opening);
+    }
+    const dropPct = opening > 0 ? Number((((opening - current) / opening) * 100).toFixed(1)) : 0;
+    const movement: OddsMovement = {
+      openingOver25: opening,
+      currentOver25: current,
+      over25DropPercent: dropPct,
+      direction: dropPct >= 3 ? 'dropping' : dropPct <= -3 ? 'rising' : 'stable'
+    };
+    match.oddsMovement = movement;
+  }
+
+  // Always reflect explicit red/yellow cards from liveEvents when present
+  if (match.liveEvents && match.liveEvents.length > 0) {
+    const homeRed = match.liveEvents.filter((e) => e.type === 'red_card' && e.team === 'home').length;
+    const awayRed = match.liveEvents.filter((e) => e.type === 'red_card' && e.team === 'away').length;
+    if (homeRed > 0 || awayRed > 0) {
+      match.liveStats = {
+        ...(match.liveStats || { isReal: false, source: match.source, updatedAt: Date.now() }),
+        homeRedCards: Math.max(match.liveStats?.homeRedCards ?? 0, homeRed),
+        awayRedCards: Math.max(match.liveStats?.awayRedCards ?? 0, awayRed)
+      };
+    }
+  }
+}
+
+async function enrichMatchesWithRealLiveStats(matches: MatchAnalysis[]): Promise<void> {
+  const now = Date.now();
+  const liveTargets: MatchAnalysis[] = [];
+
+  for (const m of matches) {
+    attachOddsMovementAndEventCards(m);
+    if (m.status !== 'live') continue;
+    const cached = liveStatsCache.get(m.id);
+    if (cached && now - cached.time < LIVE_STATS_TTL_MS) {
+      m.liveStats = cached.stats;
+      continue;
+    }
+    if (m.id.startsWith('sofa-') || m.id.startsWith('espn-')) {
+      liveTargets.push(m);
+    } else if (!m.liveStats) {
+      m.liveStats = {
+        isReal: false,
+        source: m.source,
+        updatedAt: now
+      };
+    }
+  }
+
+  // Cap concurrent enrichment calls to keep refresh fast and polite
+  const batch = liveTargets.slice(0, 8);
+  await Promise.all(
+    batch.map(async (m) => {
+      let stats: LiveMatchStats | null = null;
+      if (m.id.startsWith('sofa-')) {
+        stats = await fetchSofaScoreRealStats(m.id.replace('sofa-', ''));
+      } else if (m.id.startsWith('espn-')) {
+        stats = await fetchEspnRealStats(m.id.replace('espn-', ''));
+      }
+      const finalStats: LiveMatchStats = stats || {
+        isReal: false,
+        source: m.source,
+        updatedAt: Date.now()
+      };
+      liveStatsCache.set(m.id, { time: Date.now(), stats: finalStats });
+      m.liveStats = finalStats;
+    })
+  );
+}
+
 /**
  * Роутер парсера с переключением между отдельными источниками данных
  */
@@ -1805,6 +2034,10 @@ export async function parseLiveAndUpcomingFootballMatches(source?: DataSourceTyp
   } else {
     results = await parseFlashscoreFeed();
   }
+
+  // Обогащаем live-матчи реальной статистикой (удары, створ, угловые, xG, красные карточки)
+  // и движением коэффициентов ТБ 2.5
+  await enrichMatchesWithRealLiveStats(results);
 
   // Сортировка: сначала LIVE игры (от 1 до 90+ минуты), затем предстоящие, затем завершенные
   results.sort((a, b) => {

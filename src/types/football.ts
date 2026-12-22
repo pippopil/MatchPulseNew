@@ -130,6 +130,91 @@ export interface EarlyGoalAnalysis {
   factors: EarlyGoalFactor[];
   summary: string;
   methodologyNote: string;
+  confidence?: 'high' | 'medium' | 'low';
+  leagueProfileLabel?: string;
+}
+
+export interface LiveMatchStats {
+  isReal: boolean;
+  source: string;
+  updatedAt: number;
+  homeShots?: number;
+  awayShots?: number;
+  homeShotsOnTarget?: number;
+  awayShotsOnTarget?: number;
+  homeDangerousAttacks?: number;
+  awayDangerousAttacks?: number;
+  homeCorners?: number;
+  awayCorners?: number;
+  homePossession?: number;
+  awayPossession?: number;
+  homeRedCards?: number;
+  awayRedCards?: number;
+  homeYellowCards?: number;
+  awayYellowCards?: number;
+  homeXg?: number;
+  awayXg?: number;
+}
+
+export interface OddsMovement {
+  openingOver25?: number;
+  currentOver25?: number;
+  over25DropPercent?: number;
+  direction?: 'dropping' | 'rising' | 'stable';
+}
+
+export type TrackedSignalType = 'live_brewing' | 'first_half_0_0';
+export type SignalOutcomeStatus = 'pending' | 'hit' | 'miss' | 'expired';
+
+export interface SignalRecord {
+  id: string;
+  matchId: string;
+  tournament: string;
+  homeTeam: string;
+  awayTeam: string;
+  signalType: TrackedSignalType;
+  triggeredAt: number;
+  minuteAtSignal: number;
+  scoreHomeAtSignal: number;
+  scoreAwayAtSignal: number;
+  probabilityAtSignal: number;
+  brewingScore: number;
+  confluenceCount: number;
+  hasRealStats: boolean;
+  strictModePassed: boolean;
+  over25Odd?: number;
+  status: SignalOutcomeStatus;
+  resolvedAt?: number;
+  resolvedMinute?: number;
+  resolvedScoreHome?: number;
+  resolvedScoreAway?: number;
+  resolutionNote?: string;
+}
+
+export interface SignalBucketStat {
+  label: string;
+  total: number;
+  hits: number;
+  misses: number;
+  hitRate: number;
+}
+
+export interface SignalBacktestStats {
+  totalRecorded: number;
+  pending: number;
+  resolved: number;
+  hits: number;
+  misses: number;
+  expired: number;
+  hitRate: number;
+  liveBrewing: SignalBucketStat;
+  firstHalf00: SignalBucketStat;
+  strictOnly: SignalBucketStat;
+  realStatsOnly: SignalBucketStat;
+  estimatedOnly: SignalBucketStat;
+  byTournament: SignalBucketStat[];
+  byMinuteRange: SignalBucketStat[];
+  calibrationAdvice: string;
 }
 
 export interface MatchAnalysis {
@@ -178,6 +263,8 @@ export interface MatchAnalysis {
   };
 
   liveEvents?: MatchLiveEvent[];
+  liveStats?: LiveMatchStats;
+  oddsMovement?: OddsMovement;
   pressureData?: PitchMomentumStats;
   lineups?: MatchLineups;
   outcomeProbabilities?: OutcomeProbabilities;

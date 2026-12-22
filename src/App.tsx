@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { MatchAnalysis, FilterState, TelegramConfig } from './types/football';
+import { MatchAnalysis, FilterState, TelegramConfig, SignalRecord } from './types/football';
 import { 
   getInitialMatchData, 
   advanceLiveMatches, 
@@ -20,8 +20,14 @@ import { MatchList } from './components/MatchList';
 import { MatchDetail } from './components/MatchDetail';
 import { TelegramSettingsModal } from './components/TelegramSettingsModal';
 import { LiveGoalRadarBanner } from './components/LiveGoalRadarBanner';
+import { SignalTrackerPanel } from './components/SignalTrackerPanel';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { evaluateLiveGoalSignal } from './services/liveGoalSignalService';
+import {
+  getTrackedSignals,
+  syncSignalsWithMatches,
+  clearTrackedSignals
+} from './services/signalTrackerService';
 import {
   hideNativeSplashScreen,
   isNativeCapacitor,
@@ -88,6 +94,7 @@ export default function App() {
     message: string;
   } | null>(null);
   const [lastH2HAlertKey, setLastH2HAlertKey] = useState<string | null>(null);
+  const [signalRecords, setSignalRecords] = useState<SignalRecord[]>(() => getTrackedSignals());
 
   const [filters, setFilters] = useState<FilterState>({
     sourceType: 'flashscore',
@@ -316,6 +323,13 @@ export default function App() {
       return true;
     });
   }, [matches, filters]);
+
+  // Automatically record & resolve live signals for hit-rate backtesting
+  useEffect(() => {
+    if (matches.length === 0) return;
+    const synced = syncSignalsWithMatches(matches);
+    setSignalRecords(synced);
+  }, [matches]);
 
   // Automated Telegram alert dispatcher when matches update or reach critical late phase
   useEffect(() => {
@@ -576,6 +590,12 @@ export default function App() {
             }
           />
 
+          {/* Automatic Signal Hit-Rate Backtest Panel */}
+          <SignalTrackerPanel
+            records={signalRecords}
+            onClear={() => setSignalRecords(clearTrackedSignals())}
+          />
+
           {/* Selected Match Detailed Analytics Card */}
           {selectedMatch && (
             <div className="space-y-3">
@@ -731,6 +751,11 @@ export default function App() {
                   </button>
                 </div>
               )}
+
+              <SignalTrackerPanel
+                records={signalRecords}
+                onClear={() => setSignalRecords(clearTrackedSignals())}
+              />
             </>
           )}
 
