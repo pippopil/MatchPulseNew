@@ -56,6 +56,45 @@ import {
   Calculator
 } from 'lucide-react';
 
+type DetailTab =
+  | 'intervals'
+  | 'first_half'
+  | 'corners'
+  | 'draw'
+  | 'cards'
+  | 'margin'
+  | 'dynamics'
+  | 'live_odds'
+  | 'bookmakers'
+  | 'heatmap'
+  | 'lineups'
+  | 'streaks'
+  | 'xg'
+  | 'h2h'
+  | 'recent'
+  | 'live';
+
+type DetailTabGroup = 'goals' | 'markets' | 'live' | 'teams' | 'calc';
+
+const TAB_TO_GROUP: Record<DetailTab, DetailTabGroup> = {
+  intervals: 'goals',
+  first_half: 'goals',
+  xg: 'goals',
+  recent: 'goals',
+  corners: 'markets',
+  draw: 'markets',
+  cards: 'markets',
+  bookmakers: 'markets',
+  dynamics: 'live',
+  heatmap: 'live',
+  live_odds: 'live',
+  live: 'live',
+  h2h: 'teams',
+  streaks: 'teams',
+  lineups: 'teams',
+  margin: 'calc'
+};
+
 interface MatchDetailProps {
   match: MatchAnalysis;
   telegramConfig?: TelegramConfig;
@@ -71,7 +110,8 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
   onOpenTelegramSettings,
   onClose
 }) => {
-  const [activeTab, setActiveTab] = useState<'intervals' | 'first_half' | 'corners' | 'draw' | 'cards' | 'margin' | 'dynamics' | 'live_odds' | 'bookmakers' | 'heatmap' | 'lineups' | 'streaks' | 'xg' | 'h2h' | 'recent' | 'live'>('intervals');
+  const [activeTab, setActiveTab] = useState<DetailTab>('intervals');
+  const activeGroup: DetailTabGroup = TAB_TO_GROUP[activeTab];
   const [h2hPushState, setH2hPushState] = useState<{
     status: 'idle' | 'sending' | 'sent' | 'error';
     message?: string;
@@ -219,14 +259,14 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
         </div>
 
         {/* Score & Teams */}
-        <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-4 py-2">
+        <div className="grid grid-cols-1 md:grid-cols-3 items-center gap-3 md:gap-4 py-2">
           {/* Home Team */}
-          <div className="flex items-center gap-3 md:justify-end">
-            <div className="text-right">
-              <h3 className="text-lg md:text-xl font-bold tracking-tight text-neutral-900 dark:text-white">
+          <div className="flex items-center justify-center md:justify-end gap-3">
+            <div className="text-center md:text-right">
+              <h3 className="text-base sm:text-lg md:text-xl font-bold tracking-tight text-neutral-900 dark:text-white">
                 {match.homeTeam}
               </h3>
-              <div className="flex items-center gap-1 justify-end mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+              <div className="flex items-center gap-1 justify-center md:justify-end mt-1 text-xs text-neutral-500 dark:text-neutral-400">
                 <span>Форма:</span>
                 <div className="flex gap-1 font-mono font-bold text-[10px]">
                   {homeTeamStats.form.map((res, i) => (
@@ -249,7 +289,7 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
           </div>
 
           {/* Central Score or Time */}
-          <div className="text-center bg-white dark:bg-neutral-800/80 py-3 px-6 rounded-xl border border-neutral-200 dark:border-neutral-700/60 max-w-[200px] mx-auto w-full shadow-2xs">
+          <div className="text-center bg-white dark:bg-neutral-800/80 py-2.5 sm:py-3 px-5 sm:px-6 rounded-xl border border-neutral-200 dark:border-neutral-700/60 max-w-[200px] mx-auto w-full shadow-2xs">
             {match.status === 'live' ? (
               <>
                 <div className="text-2xl md:text-3xl font-extrabold font-mono tabular-nums tracking-wider text-neutral-900 dark:text-white">
@@ -283,12 +323,12 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
           </div>
 
           {/* Away Team */}
-          <div className="flex items-center gap-3 md:justify-start">
-            <div className="text-left">
-              <h3 className="text-lg md:text-xl font-bold tracking-tight text-neutral-900 dark:text-white">
+          <div className="flex items-center justify-center md:justify-start gap-3">
+            <div className="text-center md:text-left">
+              <h3 className="text-base sm:text-lg md:text-xl font-bold tracking-tight text-neutral-900 dark:text-white">
                 {match.awayTeam}
               </h3>
-              <div className="flex items-center gap-1 mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+              <div className="flex items-center justify-center md:justify-start gap-1 mt-1 text-xs text-neutral-500 dark:text-neutral-400">
                 <span>Форма:</span>
                 <div className="flex gap-1 font-mono font-bold text-[10px]">
                   {awayTeamStats.form.map((res, i) => (
@@ -504,234 +544,260 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
         )}
       </div>
 
-      {/* Navigation Sub-Tabs */}
-      <div className="flex items-center border-b border-neutral-200 dark:border-neutral-800 px-4 md:px-6 bg-neutral-50 dark:bg-neutral-900/60 overflow-x-auto gap-2">
-        <button
-          onClick={() => setActiveTab('intervals')}
-          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
-            activeTab === 'intervals'
-              ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-neutral-900'
-              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-          }`}
-        >
-          <span>График интервалов 15'</span>
-          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold">
-            {totalSampleMatches} матчей
-          </span>
-        </button>
-        <button
-          onClick={() => setActiveTab('first_half')}
-          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
-            activeTab === 'first_half'
-              ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-neutral-900'
-              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-          }`}
-        >
-          <Timer className="w-3.5 h-3.5 text-emerald-500" />
-          <span>Гол в 1-м тайме</span>
-        </button>
-        <button
-          onClick={() => setActiveTab('corners')}
-          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
-            activeTab === 'corners'
-              ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-neutral-900'
-              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-          }`}
-        >
-          <Flag className="w-3.5 h-3.5 text-emerald-500" />
-          <span>Угловые (Total)</span>
-          <span className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
-            ~{cornersSummary.expectedTotalCorners.toFixed(1)}
-          </span>
-        </button>
-        <button
-          onClick={() => setActiveTab('draw')}
-          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
-            activeTab === 'draw'
-              ? 'border-amber-500 text-amber-600 dark:text-amber-400 bg-white dark:bg-neutral-900'
-              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-          }`}
-        >
-          <Equal className="w-3.5 h-3.5 text-amber-500" />
-          <span>Ничья (Draw)</span>
-          <span className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
-            {drawSummary.displayDrawProb}%
-          </span>
-        </button>
-        <button
-          onClick={() => setActiveTab('cards')}
-          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
-            activeTab === 'cards'
-              ? 'border-amber-500 text-amber-600 dark:text-amber-400 bg-white dark:bg-neutral-900'
-              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-          }`}
-        >
-          <ShieldAlert className="w-3.5 h-3.5 text-amber-500" />
-          <span>Карточки (ЖК)</span>
-          <span className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
-            ~{cardsSummary.expectedTotalYellow.toFixed(1)}
-          </span>
-        </button>
-        <button
-          onClick={() => setActiveTab('margin')}
-          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
-            activeTab === 'margin'
-              ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-neutral-900'
-              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-          }`}
-        >
-          <Calculator className="w-3.5 h-3.5 text-emerald-500" />
-          <span>Маржа (Calc)</span>
-          <span className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
-            {marginPreview.toFixed(1)}%
-          </span>
-        </button>
-        <button
-          onClick={() => setActiveTab('dynamics')}
-          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
-            activeTab === 'dynamics'
-              ? 'border-blue-500 text-blue-600 dark:text-blue-400 bg-white dark:bg-neutral-900'
-              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-          }`}
-        >
-          <LineChart className="w-3.5 h-3.5 text-blue-500" />
-          <span>Динамика (D3.js)</span>
-        </button>
-        {match.status === 'live' && (
-          <button
-            onClick={() => setActiveTab('live_odds')}
-            className={`py-3 px-3.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-              activeTab === 'live_odds'
-                ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-neutral-900'
-                : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-            }`}
-          >
-            <ArrowUpDown className="w-3.5 h-3.5 text-emerald-500" />
-            <span>Коэфф. 30'</span>
-          </button>
-        )}
-        {bookmakerComparison && (
-          <button
-            onClick={() => setActiveTab('bookmakers')}
-            className={`py-3 px-3.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-              activeTab === 'bookmakers'
-                ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-neutral-900'
-                : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-            }`}
-          >
-            <Scale className="w-3.5 h-3.5 text-emerald-500" />
-            <span>Букмекеры и вилки</span>
-            {bookmakerComparison.hasAnyArbitrage && (
-              <span className="text-[10px] font-mono tabular-nums font-bold text-emerald-600 dark:text-emerald-400">
-                +{bookmakerComparison.bestArbitrageRoi.toFixed(1)}%
-              </span>
+      {/* Grouped Category Navigation Tabs */}
+      {(() => {
+        const groups: Array<{
+          id: DetailTabGroup;
+          label: string;
+          icon: React.ReactNode;
+          defaultTab: DetailTab;
+          accent: string;
+          dot?: boolean;
+        }> = [
+          {
+            id: 'goals',
+            label: 'Голы',
+            icon: <Target className="w-3.5 h-3.5" />,
+            defaultTab: 'intervals',
+            accent: 'bg-emerald-600 text-white shadow-xs'
+          },
+          {
+            id: 'markets',
+            label: 'Рынки',
+            icon: <Scale className="w-3.5 h-3.5" />,
+            defaultTab: 'corners',
+            accent: 'bg-amber-600 text-white shadow-xs',
+            dot: Boolean(bookmakerComparison?.hasAnyArbitrage)
+          },
+          {
+            id: 'live',
+            label: 'Лайв',
+            icon: <Flame className="w-3.5 h-3.5" />,
+            defaultTab: 'dynamics',
+            accent: 'bg-rose-600 text-white shadow-xs',
+            dot: match.status === 'live'
+          },
+          {
+            id: 'teams',
+            label: 'Команды',
+            icon: <Users className="w-3.5 h-3.5" />,
+            defaultTab: 'h2h',
+            accent: 'bg-blue-600 text-white shadow-xs',
+            dot: h2hDominance.isAnomaly
+          },
+          {
+            id: 'calc',
+            label: 'Маржа',
+            icon: <Calculator className="w-3.5 h-3.5" />,
+            defaultTab: 'margin',
+            accent: 'bg-emerald-600 text-white shadow-xs'
+          }
+        ];
+
+        const subTabsByGroup: Record<
+          DetailTabGroup,
+          Array<{
+            id: DetailTab;
+            label: string;
+            badge?: string;
+            icon?: React.ReactNode;
+            activeClass: string;
+          }>
+        > = {
+          goals: [
+            {
+              id: 'intervals',
+              label: "Интервалы 15'",
+              badge: `${totalSampleMatches}`,
+              activeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-400/70'
+            },
+            {
+              id: 'first_half',
+              label: '1-й тайм',
+              icon: <Timer className="w-3.5 h-3.5" />,
+              activeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-400/70'
+            },
+            {
+              id: 'xg',
+              label: 'xG и моменты',
+              icon: <Crosshair className="w-3.5 h-3.5" />,
+              activeClass: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-400/70'
+            },
+            {
+              id: 'recent',
+              label: 'Форма и голы',
+              badge: `${homeMatchesCount + awayMatchesCount}`,
+              activeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-400/70'
+            }
+          ],
+          markets: [
+            {
+              id: 'corners',
+              label: 'Угловые',
+              badge: `~${cornersSummary.expectedTotalCorners.toFixed(1)}`,
+              icon: <Flag className="w-3.5 h-3.5" />,
+              activeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-400/70'
+            },
+            {
+              id: 'draw',
+              label: 'Ничья',
+              badge: `${drawSummary.displayDrawProb}%`,
+              icon: <Equal className="w-3.5 h-3.5" />,
+              activeClass: 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-400/70'
+            },
+            {
+              id: 'cards',
+              label: 'Карточки ЖК',
+              badge: `~${cardsSummary.expectedTotalYellow.toFixed(1)}`,
+              icon: <ShieldAlert className="w-3.5 h-3.5" />,
+              activeClass: 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-400/70'
+            },
+            ...(bookmakerComparison
+              ? [
+                  {
+                    id: 'bookmakers' as DetailTab,
+                    label: 'Букмекеры',
+                    badge: bookmakerComparison.hasAnyArbitrage
+                      ? `+${bookmakerComparison.bestArbitrageRoi.toFixed(1)}%`
+                      : undefined,
+                    icon: <Scale className="w-3.5 h-3.5" />,
+                    activeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-400/70'
+                  }
+                ]
+              : [])
+          ],
+          live: [
+            {
+              id: 'dynamics',
+              label: 'Динамика',
+              icon: <LineChart className="w-3.5 h-3.5" />,
+              activeClass: 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-400/70'
+            },
+            {
+              id: 'heatmap',
+              label: 'Давление',
+              icon: <Flame className="w-3.5 h-3.5" />,
+              activeClass: 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-400/70'
+            },
+            ...(match.status === 'live'
+              ? [
+                  {
+                    id: 'live_odds' as DetailTab,
+                    label: "Коэфф. 30'",
+                    icon: <ArrowUpDown className="w-3.5 h-3.5" />,
+                    activeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-400/70'
+                  }
+                ]
+              : []),
+            ...(match.liveEvents && match.liveEvents.length > 0
+              ? [
+                  {
+                    id: 'live' as DetailTab,
+                    label: 'События',
+                    badge: `${match.liveEvents.length}`,
+                    activeClass: 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-400/70'
+                  }
+                ]
+              : [])
+          ],
+          teams: [
+            {
+              id: 'h2h',
+              label: 'Очные H2H',
+              badge: h2hDominance.isAnomaly ? `${h2hDominance.winRatePercent}%` : `${h2h.totalMatches}`,
+              activeClass: h2hDominance.isAnomaly
+                ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-400/70'
+                : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-400/70'
+            },
+            {
+              id: 'streaks',
+              label: 'Серии',
+              icon: <Trophy className="w-3.5 h-3.5" />,
+              activeClass: 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-400/70'
+            },
+            {
+              id: 'lineups',
+              label: 'Составы',
+              icon: <Users className="w-3.5 h-3.5" />,
+              activeClass: 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-400/70'
+            }
+          ],
+          calc: [
+            {
+              id: 'margin',
+              label: 'Калькулятор маржи',
+              badge: `${marginPreview.toFixed(1)}%`,
+              icon: <Calculator className="w-3.5 h-3.5" />,
+              activeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-400/70'
+            }
+          ]
+        };
+
+        const currentSubTabs = subTabsByGroup[activeGroup];
+
+        return (
+          <div className="border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50/90 dark:bg-neutral-900/70">
+            {/* Row 1: 5 equal-width primary category tabs (always visible on 360px+ without scrolling) */}
+            <div className="px-2 sm:px-4 md:px-6 pt-2.5 pb-2">
+              <div className="grid grid-cols-5 gap-1 sm:gap-1.5 p-1 rounded-xl bg-neutral-200/70 dark:bg-neutral-800/80">
+                {groups.map((g) => {
+                  const isActive = activeGroup === g.id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => setActiveTab(g.defaultTab)}
+                      className={`relative py-2 px-1 sm:px-2.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 whitespace-nowrap ${
+                        isActive
+                          ? g.accent
+                          : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {g.icon}
+                      <span className="leading-none">{g.label}</span>
+                      {g.dot && !isActive && (
+                        <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-rose-500" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Row 2: Contextual sub-tabs (hidden when the group only has 1 tab) */}
+            {currentSubTabs.length > 1 && (
+              <div className="px-2 sm:px-4 md:px-6 pb-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                {currentSubTabs.map((tab) => {
+                  const isSelected = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`py-1.5 px-2.5 sm:px-3 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                        isSelected
+                          ? tab.activeClass
+                          : 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {tab.icon}
+                      <span>{tab.label}</span>
+                      {tab.badge && (
+                        <span className="text-[10px] font-mono tabular-nums opacity-85 font-bold">
+                          {tab.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             )}
-          </button>
-        )}
-        <button
-          onClick={() => setActiveTab('heatmap')}
-          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
-            activeTab === 'heatmap'
-              ? 'border-rose-500 text-rose-600 dark:text-rose-400 bg-white dark:bg-neutral-900'
-              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-          }`}
-        >
-          <Flame className="w-3.5 h-3.5 text-rose-500" />
-          <span>Карта давления (Heatmap)</span>
-          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-bold">
-            LIVE ПРЕССИНГ
-          </span>
-        </button>
-        <button
-          onClick={() => setActiveTab('lineups')}
-          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
-            activeTab === 'lineups'
-              ? 'border-blue-500 text-blue-600 dark:text-blue-400 bg-white dark:bg-neutral-900'
-              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-          }`}
-        >
-          <Users className="w-3.5 h-3.5 text-blue-500" />
-          <span>Составы команд</span>
-          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold">
-            СХЕМЫ
-          </span>
-        </button>
-        <button
-          onClick={() => setActiveTab('streaks')}
-          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
-            activeTab === 'streaks'
-              ? 'border-amber-500 text-amber-600 dark:text-amber-400 bg-white dark:bg-neutral-900'
-              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-          }`}
-        >
-          <Trophy className="w-3.5 h-3.5 text-amber-500" />
-          <span>Серии команд</span>
-          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 font-bold">
-            ТРЕНДЫ
-          </span>
-        </button>
-        <button
-          onClick={() => setActiveTab('xg')}
-          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
-            activeTab === 'xg'
-              ? 'border-indigo-500 text-indigo-600 dark:text-indigo-400 bg-white dark:bg-neutral-900'
-              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-          }`}
-        >
-          <Crosshair className="w-3.5 h-3.5 text-indigo-500" />
-          <span>Ожидаемые голы (xG)</span>
-          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-bold">
-            5 МАТЧЕЙ xG
-          </span>
-        </button>
-        <button
-          onClick={() => setActiveTab('h2h')}
-          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
-            activeTab === 'h2h'
-              ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-neutral-900'
-              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-          }`}
-        >
-          <span>Очные встречи H2H</span>
-          <span
-            className={`text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded font-bold ${
-              h2hDominance.isAnomaly
-                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
-                : 'bg-neutral-200 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
-            }`}
-          >
-            {h2hDominance.isAnomaly ? `${h2hDominance.winRatePercent}% H2H` : `${h2h.totalMatches} матчей`}
-          </span>
-        </button>
-        <button
-          onClick={() => setActiveTab('recent')}
-          className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap flex items-center gap-2 ${
-            activeTab === 'recent'
-              ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-neutral-900'
-              : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-          }`}
-        >
-          <span>Форма команд</span>
-          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-neutral-200 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 font-bold">
-            {homeMatchesCount + awayMatchesCount} матчей
-          </span>
-        </button>
-        {match.liveEvents && match.liveEvents.length > 0 && (
-          <button
-            onClick={() => setActiveTab('live')}
-            className={`py-3 px-4 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'live'
-                ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 bg-white dark:bg-neutral-900'
-                : 'border-transparent text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
-            }`}
-          >
-            Хроника событий ({match.liveEvents.length})
-          </button>
-        )}
-      </div>
+          </div>
+        );
+      })()}
 
       {/* Main Tab Content */}
-      <div className="p-4 md:p-6">
+      <div className="p-3 sm:p-4 md:p-6">
         {/* 1. INTERVALS TAB */}
         {activeTab === 'intervals' && (
           <div className="space-y-6">

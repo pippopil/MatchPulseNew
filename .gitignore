@@ -1,5 +1,7 @@
 node_modules/
 build/
+build-win/
+MatchPulse.exe
 bin/
 coverage/
 .DS_Store

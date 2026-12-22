@@ -135,10 +135,10 @@ export const Header: React.FC<HeaderProps> = ({
               )}
             </button>
 
-            {/* Telegram Bot Alerts Configuration Button */}
+            {/* Telegram Bot Alerts Configuration Button (desktop/tablet; mobile lives in Settings tab) */}
             <button
               onClick={onOpenTelegramSettings}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-all flex items-center gap-1.5 relative ${
+              className={`hidden lg:flex px-3 py-1.5 text-xs font-semibold rounded-lg border transition-all items-center gap-1.5 relative ${
                 isTelegramEnabled
                   ? 'bg-sky-50 dark:bg-sky-950/40 border-sky-300 dark:border-sky-800 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 shadow-xs'
                   : 'bg-neutral-100 dark:bg-neutral-800 border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
@@ -146,7 +146,7 @@ export const Header: React.FC<HeaderProps> = ({
               title="Настройка Telegram-бота для автоматических push-уведомлений о голах и давлении"
             >
               <Send className="w-3.5 h-3.5 text-sky-500" />
-              <span className="hidden sm:inline">Telegram</span>
+              <span>Telegram</span>
               {isTelegramEnabled && (
                 <span className="flex h-2 w-2 relative">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-sky-400 opacity-75"></span>
@@ -200,18 +200,20 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             </div>
 
-            {/* Export CSV Button */}
+            {/* Export CSV Button (desktop/tablet; mobile lives in Settings tab) */}
             <button
               onClick={onExportCSV}
-              className="px-2.5 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-lg transition-colors border border-neutral-200 dark:border-neutral-700 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="hidden lg:flex px-2.5 py-1.5 text-xs font-medium text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-lg transition-colors border border-neutral-200 dark:border-neutral-700 items-center gap-1.5 whitespace-nowrap shrink-0"
               title="Экспорт аналитической выборки в CSV"
             >
               <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">CSV</span>
+              <span>CSV</span>
             </button>
 
             {/* PWA Install Button (auto-hides inside native APK or installed PWA) */}
-            <PWAInstallButton />
+            <div className="hidden lg:flex">
+              <PWAInstallButton />
+            </div>
 
             {/* Download Standalone Single-File Launcher for PC (web/desktop only) */}
             {!isNative && (

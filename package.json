@@ -7,6 +7,7 @@
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build && node scripts/embed-assets.js && esbuild server.ts --bundle --platform=node --format=esm --outfile=server.js && node scripts/build-single-file.js",
     "build:web": "vite build",
+    "build:exe-src": "node scripts/build-windows-exe.js",
     "build:server": "node scripts/embed-assets.js && esbuild server.ts --bundle --platform=node --format=esm --outfile=server.js && node scripts/build-single-file.js",
     "cap:sync": "npm run build:web && npx cap sync android",
     "preview": "vite preview",

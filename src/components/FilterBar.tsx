@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { FilterState } from '../types/football';
-import { Search, SlidersHorizontal, RotateCcw, Flame, Clock, Target, Activity, Timer } from 'lucide-react';
+import { Search, SlidersHorizontal, RotateCcw, Flame, Clock, Target, Activity, Timer, ChevronDown, ChevronUp } from 'lucide-react';
 
 interface FilterBarProps {
   filters: FilterState;
@@ -15,6 +15,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   totalMatches,
   filteredCount
 }) => {
+  const [mobileExpanded, setMobileExpanded] = useState(false);
+
   const update = (partial: Partial<FilterState>) => {
     onFilterChange({ ...filters, ...partial });
   };
@@ -49,10 +51,19 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     filters.liveMinuteMin > 0 ||
     filters.liveMinuteMax < 90;
 
+  const activeAdvancedCount =
+    (filters.liveSignalFilter !== 'all' ? 1 : 0) +
+    (filters.timeRange !== 'all' ? 1 : 0) +
+    (filters.minOver25Percent > 0 ? 1 : 0) +
+    (filters.minFirstHalfGoalPercent > 0 ? 1 : 0) +
+    (filters.minLateGoalPercent > 0 ? 1 : 0) +
+    (filters.minBttsPercent > 0 ? 1 : 0) +
+    (filters.liveMinuteMin > 0 || filters.liveMinuteMax < 90 ? 1 : 0);
+
   return (
-    <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 shadow-xs space-y-4">
-      {/* Source Switcher Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-neutral-200 dark:border-neutral-800">
+    <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-3 sm:p-4 shadow-xs space-y-3 sm:space-y-4">
+      {/* Source Switcher Strip (desktop/tablet; on mobile also available in Settings tab) */}
+      <div className="hidden md:flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-neutral-200 dark:border-neutral-800">
         <div className="flex items-center gap-1.5 overflow-x-auto text-xs">
           <span className="text-neutral-500 font-semibold shrink-0 pr-1">Источник данных:</span>
           <button
@@ -130,74 +141,94 @@ export const FilterBar: React.FC<FilterBarProps> = ({
       </div>
 
       {/* Top Search & Primary Status Tabs */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3">
         {/* Status Segmented Control */}
-        <div className="flex items-center gap-1 bg-neutral-100 dark:bg-neutral-800/80 p-1 rounded-lg shrink-0">
+        <div className="grid grid-cols-4 lg:flex items-center gap-1 bg-neutral-100 dark:bg-neutral-800/80 p-1 rounded-lg shrink-0">
           <button
             onClick={() => update({ status: 'all' })}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+            className={`px-2 lg:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
               filters.status === 'all'
                 ? 'bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white shadow-xs'
                 : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
             }`}
           >
-            Все матчи ({totalMatches})
+            <span className="sm:hidden">Все ({totalMatches})</span>
+            <span className="hidden sm:inline">Все матчи ({totalMatches})</span>
           </button>
           <button
             onClick={() => update({ status: 'live' })}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
+            className={`px-2 lg:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-md transition-colors flex items-center justify-center gap-1 whitespace-nowrap ${
               filters.status === 'live'
                 ? 'bg-rose-600 text-white shadow-xs'
                 : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
             }`}
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />
-            Только Лайв (Live)
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse shrink-0" />
+            <span className="sm:hidden">Лайв</span>
+            <span className="hidden sm:inline">Только Лайв (Live)</span>
           </button>
           <button
             onClick={() => update({ status: 'upcoming' })}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+            className={`px-2 lg:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
               filters.status === 'upcoming'
                 ? 'bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white shadow-xs'
                 : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
             }`}
           >
-            Предстоящие (Прематч)
+            <span className="sm:hidden">Прематч</span>
+            <span className="hidden sm:inline">Предстоящие (Прематч)</span>
           </button>
           <button
             onClick={() => update({ status: 'finished' })}
-            className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+            className={`px-2 lg:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
               filters.status === 'finished'
                 ? 'bg-white dark:bg-neutral-900 text-neutral-900 dark:text-white shadow-xs'
                 : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
             }`}
           >
-            Завершенные (FT)
+            <span className="sm:hidden">FT</span>
+            <span className="hidden sm:inline">Завершенные (FT)</span>
           </button>
         </div>
 
-        {/* Quick Search Input */}
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={filters.searchQuery}
-            onChange={(e) => update({ searchQuery: e.target.value })}
-            placeholder="Поиск команды или турнира..."
-            className="w-full pl-9 pr-3 py-1.5 text-xs bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 rounded-lg text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-hidden focus:ring-1 focus:ring-emerald-500"
-          />
-          {filters.searchQuery && (
-            <button
-              onClick={() => update({ searchQuery: '' })}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200"
-            >
-              ✕
-            </button>
-          )}
+        {/* Quick Search Input + Mobile Filters Toggle */}
+        <div className="flex items-center gap-2 flex-1">
+          <div className="relative flex-1 lg:max-w-md">
+            <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={filters.searchQuery}
+              onChange={(e) => update({ searchQuery: e.target.value })}
+              placeholder="Поиск команды или турнира..."
+              className="w-full pl-9 pr-8 py-2 sm:py-1.5 text-xs bg-neutral-50 dark:bg-neutral-800/60 border border-neutral-200 dark:border-neutral-700 rounded-lg text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 focus:outline-hidden focus:ring-1 focus:ring-emerald-500"
+            />
+            {filters.searchQuery && (
+              <button
+                onClick={() => update({ searchQuery: '' })}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setMobileExpanded((prev) => !prev)}
+            className={`md:hidden px-2.5 py-2 text-xs font-semibold rounded-lg border flex items-center gap-1.5 shrink-0 transition-colors ${
+              mobileExpanded || activeAdvancedCount > 0
+                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-400/70 text-emerald-700 dark:text-emerald-300'
+                : 'bg-neutral-50 dark:bg-neutral-800/60 border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>Фильтры{activeAdvancedCount > 0 ? ` (${activeAdvancedCount})` : ''}</span>
+            {mobileExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
         </div>
 
         {/* Reset button & Match count */}
-        <div className="flex items-center gap-3 shrink-0 justify-end">
+        <div className="hidden sm:flex items-center gap-3 shrink-0 justify-end">
           <span className="text-xs text-neutral-500">
             Найдено: <strong className="font-mono text-neutral-900 dark:text-neutral-100">{filteredCount}</strong> из {totalMatches}
           </span>
@@ -212,6 +243,24 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           )}
         </div>
       </div>
+
+      {/* Collapsible container for presets & advanced sliders on mobile */}
+      <div className={`${mobileExpanded ? 'block' : 'hidden'} md:block space-y-3 sm:space-y-4`}>
+        {/* Mobile Reset & Count */}
+        <div className="flex sm:hidden items-center justify-between text-xs pt-1 border-t border-neutral-200 dark:border-neutral-800">
+          <span className="text-neutral-500">
+            Найдено: <strong className="font-mono text-neutral-900 dark:text-neutral-100">{filteredCount}</strong> из {totalMatches}
+          </span>
+          {isFiltered && (
+            <button
+              onClick={handleReset}
+              className="px-2 py-1 text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-md transition-colors flex items-center gap-1"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Сбросить все
+            </button>
+          )}
+        </div>
 
       {/* Quick Presets Strip */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 text-xs">
@@ -386,6 +435,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             className="w-full accent-emerald-500 cursor-pointer"
           />
         </div>
+      </div>
       </div>
     </div>
   );

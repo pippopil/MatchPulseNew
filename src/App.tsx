@@ -28,17 +28,25 @@ import {
   loadCachedMatches,
   syncNativeStatusBar
 } from './utils/platform';
-import { 
-  Activity, 
-  Flame, 
-  Clock, 
-  Bell, 
-  ShieldCheck, 
-  CheckCircle2, 
-  BarChart2, 
-  Info,
-  ChevronDown
+import { PWAInstallButton } from './components/PWAInstallButton';
+import {
+  Bell,
+  BarChart2,
+  Flame,
+  ListFilter,
+  Settings2,
+  ChevronLeft,
+  Play,
+  Pause,
+  RotateCw,
+  Send,
+  Download,
+  Moon,
+  Sun,
+  MonitorDown
 } from 'lucide-react';
+
+type MobileTab = 'matches' | 'radar' | 'analysis' | 'settings';
 
 export default function App() {
   const [matches, setMatches] = useState<MatchAnalysis[]>(() => {
@@ -46,6 +54,7 @@ export default function App() {
     return cached?.matches && cached.matches.length > 0 ? cached.matches : getInitialMatchData();
   });
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(() => matches[0]?.id || null);
+  const [mobileTab, setMobileTab] = useState<MobileTab>('matches');
   const [isMonitoring, setIsMonitoring] = useState<boolean>(true);
   const [isAppActive, setIsAppActive] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -86,9 +95,11 @@ export default function App() {
     syncNativeStatusBar(isDark);
   }, [isDark]);
 
-  // Ref for modal state inside hardware Back button handler
+  // Refs for hardware Back button handler
   const isTelegramModalOpenRef = useRef(isTelegramModalOpen);
   isTelegramModalOpenRef.current = isTelegramModalOpen;
+  const mobileTabRef = useRef(mobileTab);
+  mobileTabRef.current = mobileTab;
 
   // Native Android lifecycle: hide splash, pause polling in background, handle hardware Back button
   useEffect(() => {
@@ -117,6 +128,11 @@ export default function App() {
           const backHandle = await CapApp.addListener('backButton', () => {
             if (isTelegramModalOpenRef.current) {
               setIsTelegramModalOpen(false);
+              return;
+            }
+            if (mobileTabRef.current !== 'matches') {
+              setMobileTab('matches');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
               return;
             }
             if (window.scrollY > 120) {
@@ -358,6 +374,23 @@ export default function App() {
   };
 
   const liveCount = matches.filter((m) => m.status === 'live').length;
+  const liveRadarCount = useMemo(
+    () =>
+      matches.reduce(
+        (acc, m) => (m.status === 'live' && evaluateLiveGoalSignal(m).hasAnySignal ? acc + 1 : acc),
+        0
+      ),
+    [matches]
+  );
+
+  const sourceOptions: Array<{ id: FilterState['sourceType']; label: string }> = [
+    { id: 'flashscore', label: '⚡ Источник 1' },
+    { id: 'betboom', label: '🎯 BetBoom' },
+    { id: 'fonbet', label: '🔴 Fonbet' },
+    { id: 'sofascore', label: '📊 SofaScore' },
+    { id: 'livescore', label: '🌍 Источник 3' },
+    { id: 'espn', label: '🏆 Источник 4' }
+  ];
 
   const sourceNames: Record<FilterState['sourceType'], string> = {
     flashscore: 'Источник 1',
@@ -368,6 +401,25 @@ export default function App() {
     espn: 'Источник 4'
   };
   const sourceNameDisplay = sourceNames[filters.sourceType];
+
+  const resetAllFilters = () => {
+    setFilters({
+      sourceType: 'flashscore',
+      status: 'all',
+      liveSignalFilter: 'all',
+      timeRange: 'all',
+      liveMinuteMin: 0,
+      liveMinuteMax: 90,
+      minOver25Percent: 0,
+      minFirstHalfGoalPercent: 0,
+      minLateGoalPercent: 0,
+      minBttsPercent: 0,
+      searchQuery: '',
+      tournament: 'all'
+    });
+  };
+
+  const isNative = isNativeCapacitor();
 
   return (
     <div className="min-h-screen bg-neutral-100 dark:bg-[#0B0F17] text-neutral-900 dark:text-neutral-100 transition-colors">
@@ -395,131 +447,582 @@ export default function App() {
       />
 
       {/* Main Container */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        {/* Info Banner on Active Monitoring */}
-        <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xs">
-          <div className="flex items-center gap-3">
-            <div className={`w-3 h-3 rounded-full ${isMonitoring ? 'bg-emerald-500 animate-pulse' : 'bg-neutral-400'}`} />
-            <div>
-              <div className="text-xs font-bold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
-                <span>{isMonitoring ? 'Автоматический парсер запущен' : 'Мониторинг на паузе'}</span>
-                <span className="text-neutral-400">·</span>
-                <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{sourceNameDisplay}</span>
+      <main className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-24 lg:pb-8">
+        {/* ================= DESKTOP LAYOUT (lg+) ================= */}
+        <div className="hidden lg:block space-y-6">
+          {/* Info Banner on Active Monitoring */}
+          <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 shadow-xs">
+            <div className="flex items-center gap-3">
+              <div className={`w-3 h-3 rounded-full ${isMonitoring ? 'bg-emerald-500 animate-pulse' : 'bg-neutral-400'}`} />
+              <div>
+                <div className="text-xs font-bold text-neutral-900 dark:text-neutral-100 flex items-center gap-2">
+                  <span>{isMonitoring ? 'Автоматический парсер запущен' : 'Мониторинг на паузе'}</span>
+                  <span className="text-neutral-400">·</span>
+                  <span className="text-emerald-600 dark:text-emerald-400 font-semibold">{sourceNameDisplay}</span>
+                </div>
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                  Авто-обновление каждые {refreshInterval}с · Очные встречи H2H и интервалы по 15 мин
+                </div>
               </div>
-              <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
-                Авто-обновление каждые {refreshInterval}с · Очные встречи H2H и интервалы по 15 мин
+            </div>
+
+            <div className="flex items-center gap-4 text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-300">
+              <div>
+                Лайв матчей: <strong className="text-rose-600 dark:text-rose-400">{liveCount}</strong>
+              </div>
+              <div>·</div>
+              <div>
+                Предстоящих: <strong className="text-emerald-600 dark:text-emerald-400">{matches.length - liveCount}</strong>
+              </div>
+              <div>·</div>
+              <div>
+                След. опрос: <strong className="text-neutral-900 dark:text-white">{isMonitoring ? `${countdown}с` : 'Пауза'}</strong>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-4 text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-300">
-            <div>
-              Лайв матчей: <strong className="text-rose-600 dark:text-rose-400">{liveCount}</strong>
-            </div>
-            <div>·</div>
-            <div>
-              Предстоящих: <strong className="text-emerald-600 dark:text-emerald-400">{matches.length - liveCount}</strong>
-            </div>
-            <div>·</div>
-            <div>
-              След. опрос: <strong className="text-neutral-900 dark:text-white">{isMonitoring ? `${countdown}с` : 'Пауза'}</strong>
-            </div>
-          </div>
-        </div>
+          {/* Filters and Selection Bar */}
+          <FilterBar
+            filters={filters}
+            onFilterChange={setFilters}
+            totalMatches={matches.length}
+            filteredCount={filteredMatches.length}
+          />
 
-        {/* Filters and Selection Bar */}
-        <FilterBar
-          filters={filters}
-          onFilterChange={setFilters}
-          totalMatches={matches.length}
-          filteredCount={filteredMatches.length}
-        />
-
-        {/* Real-Time Live Goal Brewing & 1st-Half 0:0 Radar */}
-        <LiveGoalRadarBanner
-          matches={matches}
-          selectedMatchId={selectedMatchId}
-          activeSignalFilter={filters.liveSignalFilter}
-          onSelectMatch={(m) => {
-            setSelectedMatchId(m.id);
-            window.scrollTo({ top: 180, behavior: 'smooth' });
-          }}
-          onSignalFilterChange={(signalFilter) =>
-            setFilters((prev) => ({
-              ...prev,
-              status: signalFilter === 'all' ? 'all' : 'live',
-              liveSignalFilter: signalFilter
-            }))
-          }
-        />
-
-        {/* Selected Match Detailed Analytics Card */}
-        {selectedMatch && (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold tracking-tight text-neutral-900 dark:text-white flex items-center gap-2">
-                <BarChart2 className="w-5 h-5 text-emerald-500" />
-                Детальный предматчевый и лайв анализ
-              </h2>
-              <span className="text-xs text-neutral-500 font-mono">
-                Выбран матч: {selectedMatch.homeTeam} — {selectedMatch.awayTeam}
-              </span>
-            </div>
-
-            <MatchDetail
-              match={selectedMatch}
-              telegramConfig={telegramConfig}
-              lastH2HAlertKey={lastH2HAlertKey}
-              onOpenTelegramSettings={() => setIsTelegramModalOpen(true)}
-            />
-          </div>
-        )}
-
-        {/* Match List Table */}
-        <div className="space-y-3 pt-2">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-neutral-900 dark:text-white">
-              Все матчи по фильтру ({filteredMatches.length})
-            </h3>
-            <span className="text-xs text-neutral-500">
-              Показаны игры в реальном времени и ближайшие встречи
-            </span>
-          </div>
-
-          <MatchList
-            matches={filteredMatches}
+          {/* Real-Time Live Goal Brewing & 1st-Half 0:0 Radar */}
+          <LiveGoalRadarBanner
+            matches={matches}
             selectedMatchId={selectedMatchId}
+            activeSignalFilter={filters.liveSignalFilter}
             onSelectMatch={(m) => {
               setSelectedMatchId(m.id);
               window.scrollTo({ top: 180, behavior: 'smooth' });
             }}
-            onResetFilters={() => {
-              setFilters({
-                sourceType: 'flashscore',
-                status: 'all',
-                liveSignalFilter: 'all',
-                timeRange: 'all',
-                liveMinuteMin: 0,
-                liveMinuteMax: 90,
-                minOver25Percent: 0,
-                minFirstHalfGoalPercent: 0,
-                minLateGoalPercent: 0,
-                minBttsPercent: 0,
-                searchQuery: '',
-                tournament: 'all'
-              });
-            }}
+            onSignalFilterChange={(signalFilter) =>
+              setFilters((prev) => ({
+                ...prev,
+                status: signalFilter === 'all' ? 'all' : 'live',
+                liveSignalFilter: signalFilter
+              }))
+            }
           />
+
+          {/* Selected Match Detailed Analytics Card */}
+          {selectedMatch && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-bold tracking-tight text-neutral-900 dark:text-white flex items-center gap-2">
+                  <BarChart2 className="w-5 h-5 text-emerald-500" />
+                  Детальный предматчевый и лайв анализ
+                </h2>
+                <span className="text-xs text-neutral-500 font-mono">
+                  Выбран матч: {selectedMatch.homeTeam} — {selectedMatch.awayTeam}
+                </span>
+              </div>
+
+              <MatchDetail
+                match={selectedMatch}
+                telegramConfig={telegramConfig}
+                lastH2HAlertKey={lastH2HAlertKey}
+                onOpenTelegramSettings={() => setIsTelegramModalOpen(true)}
+              />
+            </div>
+          )}
+
+          {/* Match List Table */}
+          <div className="space-y-3 pt-2">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-neutral-900 dark:text-white">
+                Все матчи по фильтру ({filteredMatches.length})
+              </h3>
+              <span className="text-xs text-neutral-500">
+                Показаны игры в реальном времени и ближайшие встречи
+              </span>
+            </div>
+
+            <MatchList
+              matches={filteredMatches}
+              selectedMatchId={selectedMatchId}
+              onSelectMatch={(m) => {
+                setSelectedMatchId(m.id);
+                window.scrollTo({ top: 180, behavior: 'smooth' });
+              }}
+              onResetFilters={resetAllFilters}
+            />
+          </div>
+        </div>
+
+        {/* ================= MOBILE TABBED LAYOUT (< lg) ================= */}
+        <div className="lg:hidden space-y-3">
+          {/* TAB 1: MATCHES */}
+          {mobileTab === 'matches' && (
+            <>
+              {/* Compact Live Status Strip */}
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-[11px]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${isMonitoring ? 'bg-emerald-500 animate-pulse' : 'bg-neutral-400'}`} />
+                  <button
+                    type="button"
+                    onClick={() => setMobileTab('settings')}
+                    className="font-bold text-neutral-900 dark:text-white truncate"
+                  >
+                    {sourceNameDisplay}
+                  </button>
+                  <span className="text-neutral-400">·</span>
+                  <span className="font-mono tabular-nums text-rose-600 dark:text-rose-400 font-semibold shrink-0">
+                    Live {liveCount}
+                  </span>
+                </div>
+                <div className="font-mono tabular-nums text-neutral-500 dark:text-neutral-400 shrink-0">
+                  {isMonitoring ? `обн. ${countdown}с` : 'Пауза'}
+                </div>
+              </div>
+
+              <FilterBar
+                filters={filters}
+                onFilterChange={setFilters}
+                totalMatches={matches.length}
+                filteredCount={filteredMatches.length}
+              />
+
+              <MatchList
+                matches={filteredMatches}
+                selectedMatchId={selectedMatchId}
+                onSelectMatch={(m) => {
+                  setSelectedMatchId(m.id);
+                  setMobileTab('analysis');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onResetFilters={resetAllFilters}
+              />
+            </>
+          )}
+
+          {/* TAB 2: LIVE GOAL RADAR */}
+          {mobileTab === 'radar' && (
+            <>
+              <div className="flex items-center justify-between px-1">
+                <div>
+                  <h2 className="text-base font-bold text-neutral-900 dark:text-white flex items-center gap-2">
+                    <Flame className="w-4 h-4 text-rose-500" />
+                    Радар голов Live
+                  </h2>
+                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                    Матчи с высоким давлением и 1-м таймом 0:0
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilters((prev) => ({ ...prev, status: 'live', liveSignalFilter: 'all' }));
+                    setMobileTab('matches');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-neutral-700 dark:text-neutral-200 shrink-0"
+                >
+                  Все лайв ({liveCount})
+                </button>
+              </div>
+
+              {liveRadarCount > 0 ? (
+                <LiveGoalRadarBanner
+                  matches={matches}
+                  selectedMatchId={selectedMatchId}
+                  activeSignalFilter={filters.liveSignalFilter}
+                  onSelectMatch={(m) => {
+                    setSelectedMatchId(m.id);
+                    setMobileTab('analysis');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  onSignalFilterChange={(signalFilter) => {
+                    setFilters((prev) => ({
+                      ...prev,
+                      status: signalFilter === 'all' ? 'all' : 'live',
+                      liveSignalFilter: signalFilter
+                    }));
+                    setMobileTab('matches');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                />
+              ) : (
+                <div className="p-8 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-center space-y-2">
+                  <Flame className="w-8 h-8 text-neutral-300 dark:text-neutral-700 mx-auto" />
+                  <div className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
+                    Активных сигналов сейчас нет
+                  </div>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    Радар автоматически покажет матчи, когда в лайве начнётся высокое давление или затянется 0:0 в 1-м тайме.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setMobileTab('matches')}
+                    className="mt-2 px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 text-white"
+                  >
+                    Перейти к матчам
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* TAB 3: MATCH ANALYSIS */}
+          {mobileTab === 'analysis' && (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileTab('matches');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-xs font-semibold text-neutral-700 dark:text-neutral-200 inline-flex items-center gap-1 shrink-0"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>К матчам</span>
+                </button>
+                {selectedMatch && (
+                  <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 truncate">
+                    {selectedMatch.homeTeam} — {selectedMatch.awayTeam}
+                  </span>
+                )}
+              </div>
+
+              {selectedMatch ? (
+                <MatchDetail
+                  match={selectedMatch}
+                  telegramConfig={telegramConfig}
+                  lastH2HAlertKey={lastH2HAlertKey}
+                  onOpenTelegramSettings={() => setIsTelegramModalOpen(true)}
+                />
+              ) : (
+                <div className="p-8 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-center space-y-2">
+                  <BarChart2 className="w-8 h-8 text-neutral-300 dark:text-neutral-700 mx-auto" />
+                  <div className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
+                    Матч не выбран
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMobileTab('matches')}
+                    className="mt-2 px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 text-white"
+                  >
+                    Выбрать матч
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* TAB 4: SETTINGS */}
+          {mobileTab === 'settings' && (
+            <div className="space-y-3">
+              {/* Monitoring Control Card */}
+              <div className="p-4 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className={`w-2.5 h-2.5 rounded-full ${isMonitoring ? 'bg-emerald-500 animate-pulse' : 'bg-neutral-400'}`} />
+                    <div>
+                      <div className="text-sm font-bold text-neutral-900 dark:text-white">
+                        {isMonitoring ? 'Парсер активен' : 'Парсер на паузе'}
+                      </div>
+                      <div className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono tabular-nums">
+                        Live: {liveCount} · Всего: {matches.length} · {isMonitoring ? `опрос через ${countdown}с` : 'остановлен'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleToggleMonitoring}
+                    className={`py-2.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+                      isMonitoring
+                        ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                        : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    }`}
+                  >
+                    {isMonitoring ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current" />}
+                    <span>{isMonitoring ? 'Остановить' : 'Запустить'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleManualRefresh}
+                    disabled={isLoading}
+                    className="py-2.5 px-3 rounded-lg text-xs font-semibold border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-neutral-800 dark:text-neutral-100 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    <RotateCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-emerald-500' : ''}`} />
+                    <span>Обновить</span>
+                  </button>
+                </div>
+
+                <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-neutral-600 dark:text-neutral-400">
+                    Интервал обновления
+                  </span>
+                  <div className="flex items-center gap-1 p-1 rounded-lg bg-neutral-100 dark:bg-neutral-800">
+                    {[15, 30, 60].map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => {
+                          setRefreshInterval(sec);
+                          setCountdown(sec);
+                        }}
+                        className={`px-3 py-1 rounded-md text-xs font-mono font-bold transition-colors ${
+                          refreshInterval === sec
+                            ? 'bg-emerald-600 text-white shadow-xs'
+                            : 'text-neutral-600 dark:text-neutral-400'
+                        }`}
+                      >
+                        {sec}с
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Data Source Card */}
+              <div className="p-4 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 space-y-2.5">
+                <div className="text-xs font-bold text-neutral-900 dark:text-white">
+                  Источник данных
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {sourceOptions.map((src) => {
+                    const active = filters.sourceType === src.id;
+                    return (
+                      <button
+                        key={src.id}
+                        type="button"
+                        onClick={() => setFilters((prev) => ({ ...prev, sourceType: src.id }))}
+                        className={`py-2.5 px-3 rounded-lg text-xs font-semibold border transition-colors text-left ${
+                          active
+                            ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                            : 'bg-neutral-50 dark:bg-neutral-800/70 border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200'
+                        }`}
+                      >
+                        {src.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Notifications & Tools Card */}
+              <div className="rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setIsTelegramModalOpen(true)}
+                  className="w-full p-4 flex items-center justify-between text-left hover:bg-neutral-50 dark:hover:bg-neutral-800/40 transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-lg bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                      <Send className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-neutral-900 dark:text-white">
+                        Telegram-бот
+                      </div>
+                      <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                        {telegramConfig.enabled ? 'Уведомления включены' : 'Не подключен — нажать для настройки'}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                      telegramConfig.enabled ? 'bg-sky-500' : 'bg-neutral-300 dark:bg-neutral-700'
+                    }`}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsDark((prev) => !prev)}
+                  className="w-full p-4 flex items-center justify-between text-left hover:bg-neutral-50 dark:hover:bg-neutral-800/40 transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                      {isDark ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-neutral-900 dark:text-white">
+                        Тема оформления
+                      </div>
+                      <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                        {isDark ? 'Тёмная тема' : 'Светлая тема'}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    Сменить
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportCSV}
+                  className="w-full p-4 flex items-center justify-between text-left hover:bg-neutral-50 dark:hover:bg-neutral-800/40 transition-colors"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                      <Download className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-neutral-900 dark:text-white">
+                        Экспорт в CSV
+                      </div>
+                      <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                        Сохранить текущую выборку ({filteredMatches.length} матчей)
+                      </div>
+                    </div>
+                  </div>
+                </button>
+
+                {!isNative && (
+                  <a
+                    href="/api/download-launcher"
+                    download="MatchPulse.bat"
+                    className="w-full p-4 flex items-center justify-between text-left hover:bg-neutral-50 dark:hover:bg-neutral-800/40 transition-colors"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-lg bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 flex items-center justify-center shrink-0">
+                        <MonitorDown className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <div className="text-xs font-bold text-neutral-900 dark:text-white">
+                          Лаунчер для ПК
+                        </div>
+                        <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                          Скачать автономный MatchPulse.bat
+                        </div>
+                      </div>
+                    </div>
+                  </a>
+                )}
+
+                <div className="p-3 empty:hidden">
+                  <PWAInstallButton />
+                </div>
+              </div>
+
+              <p className="text-[11px] text-center text-neutral-500 px-2 pt-1">
+                MatchPulse Analytics · {isNative ? 'Android' : 'Web / Mobile'} · Анализ 15-минутных интервалов, быстрого гола и H2H
+              </p>
+            </div>
+          )}
         </div>
       </main>
 
+      {/* Fixed Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Мобильная навигация"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md border-t border-neutral-200 dark:border-neutral-800 safe-area-bottom"
+      >
+        <div className="grid grid-cols-4 h-16 max-w-lg mx-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileTab('matches');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors ${
+              mobileTab === 'matches'
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-neutral-500 dark:text-neutral-400'
+            }`}
+          >
+            <div className="relative">
+              <ListFilter className="w-5 h-5" />
+              {filteredMatches.length > 0 && (
+                <span className="absolute -top-1.5 -right-3 px-1 min-w-[16px] h-4 rounded-full bg-neutral-200 dark:bg-neutral-700 text-neutral-800 dark:text-neutral-100 text-[9px] font-mono font-bold flex items-center justify-center tabular-nums">
+                  {filteredMatches.length > 99 ? '99+' : filteredMatches.length}
+                </span>
+              )}
+            </div>
+            <span>Матчи</span>
+            {mobileTab === 'matches' && (
+              <span className="absolute top-0 inset-x-5 h-0.5 rounded-full bg-emerald-500" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileTab('radar');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors ${
+              mobileTab === 'radar'
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-neutral-500 dark:text-neutral-400'
+            }`}
+          >
+            <div className="relative">
+              <Flame className="w-5 h-5" />
+              {liveRadarCount > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 px-1 min-w-[16px] h-4 rounded-full bg-rose-600 text-white text-[9px] font-mono font-bold flex items-center justify-center tabular-nums">
+                  {liveRadarCount}
+                </span>
+              )}
+            </div>
+            <span>Радар</span>
+            {mobileTab === 'radar' && (
+              <span className="absolute top-0 inset-x-5 h-0.5 rounded-full bg-rose-500" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileTab('analysis');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors ${
+              mobileTab === 'analysis'
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-neutral-500 dark:text-neutral-400'
+            }`}
+          >
+            <BarChart2 className="w-5 h-5" />
+            <span>Анализ</span>
+            {mobileTab === 'analysis' && (
+              <span className="absolute top-0 inset-x-5 h-0.5 rounded-full bg-emerald-500" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileTab('settings');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors ${
+              mobileTab === 'settings'
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : 'text-neutral-500 dark:text-neutral-400'
+            }`}
+          >
+            <div className="relative">
+              <Settings2 className="w-5 h-5" />
+              {telegramConfig.enabled && (
+                <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-sky-500" />
+              )}
+            </div>
+            <span>Настройки</span>
+            {mobileTab === 'settings' && (
+              <span className="absolute top-0 inset-x-5 h-0.5 rounded-full bg-emerald-500" />
+            )}
+          </button>
+        </div>
+      </nav>
+
       {/* Floating Goal Event Toast Notification */}
       {recentNotification && (
-        <div className="fixed bottom-6 right-6 z-50 max-w-md bg-neutral-900 text-white p-4 rounded-xl shadow-2xl border border-emerald-500/50 flex items-start gap-3 animate-bounce">
+        <div className="fixed bottom-20 lg:bottom-6 right-3 lg:right-6 left-3 sm:left-auto z-50 sm:max-w-md bg-neutral-900 text-white p-4 rounded-xl shadow-2xl border border-emerald-500/50 flex items-start gap-3">
           <div className="w-8 h-8 rounded-lg bg-emerald-600 flex items-center justify-center shrink-0">
             <Bell className="w-4 h-4 text-white" />
           </div>
-          <div className="flex-1">
+          <div className="flex-1 min-w-0">
             <div className="text-xs font-bold text-emerald-400">
               {recentNotification.title}
             </div>
@@ -550,8 +1053,8 @@ export default function App() {
       {/* Offline Connectivity Banner */}
       <OfflineIndicator />
 
-      {/* Footer */}
-      <footer className="mt-16 border-t border-neutral-200 dark:border-neutral-800 py-6 safe-area-bottom text-center text-xs text-neutral-500 px-4">
+      {/* Footer (desktop only; mobile uses bottom navigation) */}
+      <footer className="hidden lg:block mt-16 border-t border-neutral-200 dark:border-neutral-800 py-6 safe-area-bottom text-center text-xs text-neutral-500 px-4">
         <p>MatchPulse Analytics · Парсер данных BetBoom, Fonbet, SofaScore и Flashscore · Расчет 15-минутных интервалов голов и H2H очных встреч</p>
       </footer>
     </div>
