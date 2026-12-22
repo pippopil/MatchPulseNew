@@ -1,5 +1,6 @@
 import { MatchAnalysis, GoalInterval, H2HSummary, TeamFormStats, MatchStatus, DataSourceType } from '../types/football';
 import { parseLiveAndUpcomingFootballMatches } from '../server/realFootballParser';
+import { isNativeCapacitor, loadCachedMatches, saveCachedMatches } from '../utils/platform';
 
 /**
  * Расчет 15-минутных интервалов голов для двух команд
@@ -681,30 +682,48 @@ const SOURCE_LABELS: Record<DataSourceType, string> = {
  * Парсер внешних данных через серверный API и прямой клиентский сбор
  */
 export async function fetchMatchesFromParser(source: DataSourceType = 'flashscore'): Promise<MatchAnalysis[]> {
-  // 1. Попытка запросить нормализованный роут сервера с выбранным источником
-  try {
-    const res = await fetch(`/api/matches?source=${source}`, {
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(5000)
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        return data;
+  const isNative = isNativeCapacitor();
+
+  // 1. В браузере/ПК пробуем локальный серверный роут (/api/matches)
+  if (!isNative) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const res = await fetch(`/api/matches?source=${source}`, {
+          headers: { 'Accept': 'application/json' },
+          signal: controller.signal
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data) && data.length > 0) {
+            saveCachedMatches(source, data);
+            return data;
+          }
+        }
+      } finally {
+        clearTimeout(timer);
       }
+    } catch {
+      // Переход к прямому парсингу
     }
-  } catch {
-    // Переход к прямому парсингу
   }
 
-  // 2. Прямой парсер актуальных лайв-фидов (работает и в браузере, и на сервере)
+  // 2. Прямой парсер актуальных лайв-фидов (на Android/iOS через нативный CapacitorHttp, на ПК через /api/proxy)
   try {
     const directMatches = await parseLiveAndUpcomingFootballMatches(source);
     if (directMatches && directMatches.length > 0) {
+      saveCachedMatches(source, directMatches);
       return directMatches;
     }
-  } catch (err) {
-    console.warn('Direct live parser error:', err);
+  } catch {
+    // Переход к локальному кэшу / резервному набору
+  }
+
+  // 3. Оффлайн-кэш последних реальных матчей для стабильной работы на мобильном устройстве
+  const cached = loadCachedMatches(source);
+  if (cached && cached.matches.length > 0) {
+    return cached.matches;
   }
 
   return getInitialMatchData().map((m) => ({

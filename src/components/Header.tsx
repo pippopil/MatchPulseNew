@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 
 import { DataSourceType } from '../types/football';
+import { isNativeCapacitor } from '../utils/platform';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   isMonitoring: boolean;
@@ -52,23 +54,25 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenTelegramSettings,
   isTelegramEnabled
 }) => {
+  const isNative = isNativeCapacitor();
+
   return (
-    <header className="bg-white dark:bg-neutral-900 border-b border-neutral-200 dark:border-neutral-800 sticky top-0 z-30 transition-colors">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16 gap-3">
+    <header className="bg-white dark:bg-neutral-900 border-b border-neutral-200 dark:border-neutral-800 sticky top-0 z-30 transition-colors safe-area-top">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between h-14 sm:h-16 gap-2 sm:gap-3">
           {/* Brand Wordmark & Data Sources */}
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="w-9 h-9 rounded-lg bg-emerald-600 flex items-center justify-center text-white shadow-xs shrink-0">
-              <Activity className="w-5 h-5" />
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-emerald-600 flex items-center justify-center text-white shadow-xs shrink-0">
+              <Activity className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-base font-extrabold tracking-tight text-neutral-900 dark:text-white">
+                <span className="text-sm sm:text-base font-extrabold tracking-tight text-neutral-900 dark:text-white">
                   MatchPulse
                 </span>
               </div>
-              <div className="text-[11px] text-neutral-500 flex items-center gap-1.5">
-                <span>Парсер данных</span>
+              <div className="hidden sm:flex text-[11px] text-neutral-500 items-center gap-1.5">
+                <span>{isNative ? 'Android' : 'Парсер данных'}</span>
                 <span>·</span>
                 <span className="text-emerald-600 dark:text-emerald-400 font-medium">Онлайн мониторинг</span>
               </div>
@@ -76,9 +80,9 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
 
           {/* Central: SOURCE SELECTOR & START BUTTON */}
-          <div className="flex items-center gap-2.5">
-            {/* Source Selector Dropdown */}
-            <div className="flex items-center gap-1.5 bg-neutral-100 dark:bg-neutral-800/80 p-1 rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+            {/* Source Selector Dropdown (hidden on tiny screens; FilterBar has full strip) */}
+            <div className="hidden sm:flex items-center gap-1.5 bg-neutral-100 dark:bg-neutral-800/80 p-1 rounded-lg border border-neutral-200 dark:border-neutral-700 text-xs">
               <span className="text-neutral-400 hidden lg:inline pl-1.5">Источник:</span>
               <select
                 value={currentSource}
@@ -110,7 +114,7 @@ export const Header: React.FC<HeaderProps> = ({
             {/* The Main One-Click Start Button */}
             <button
               onClick={onToggleMonitoring}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg shadow-xs flex items-center gap-2 transition-all whitespace-nowrap ${
+              className={`px-2.5 sm:px-3.5 py-2 text-xs font-bold rounded-lg shadow-xs flex items-center gap-1.5 sm:gap-2 transition-all whitespace-nowrap shrink-0 ${
                 isMonitoring
                   ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-rose-900/20'
                   : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-900/20 ring-2 ring-emerald-500/30'
@@ -206,21 +210,26 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="hidden sm:inline">CSV</span>
             </button>
 
-            {/* Download Standalone Single-File Launcher for PC */}
-            <a
-              href="/api/download-launcher"
-              download="MatchPulse.bat"
-              className="px-2.5 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded-lg transition-colors border border-emerald-200 dark:border-emerald-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
-              title="Скачать один автономный файл MatchPulse.bat для запуска локально на ПК без Node.js"
-            >
-              <MonitorDown className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">ПК (.bat)</span>
-            </a>
+            {/* PWA Install Button (auto-hides inside native APK or installed PWA) */}
+            <PWAInstallButton />
+
+            {/* Download Standalone Single-File Launcher for PC (web/desktop only) */}
+            {!isNative && (
+              <a
+                href="/api/download-launcher"
+                download="MatchPulse.bat"
+                className="hidden sm:flex px-2.5 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded-lg transition-colors border border-emerald-200 dark:border-emerald-800 items-center gap-1.5 whitespace-nowrap shrink-0"
+                title="Скачать один автономный файл MatchPulse.bat для запуска локально на ПК без Node.js"
+              >
+                <MonitorDown className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">ПК (.bat)</span>
+              </a>
+            )}
 
             {/* Dark / Light Mode Toggle */}
             <button
               onClick={onToggleTheme}
-              className="p-2 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-lg transition-colors border border-neutral-200 dark:border-neutral-700"
+              className="p-2 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-lg transition-colors border border-neutral-200 dark:border-neutral-700 shrink-0"
               title={isDark ? 'Переключить на светлую тему' : 'Переключить на темную тему'}
             >
               {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}

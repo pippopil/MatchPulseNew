@@ -269,6 +269,7 @@ export interface H2HDominanceAnalysis {
 export interface FilterState {
   sourceType: DataSourceType;
   status: 'all' | 'live' | 'upcoming' | 'finished';
+  liveSignalFilter: 'all' | 'brewing' | 'first_half_0_0' | 'any_signal';
   timeRange: 'all' | '1h' | '3h' | '6h' | 'today';
   liveMinuteMin: number;
   liveMinuteMax: number;

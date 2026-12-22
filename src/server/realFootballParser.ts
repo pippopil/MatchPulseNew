@@ -1,15 +1,57 @@
 import { MatchAnalysis, GoalInterval, TeamFormStats, H2HSummary, DataSourceType, MatchStatus } from '../types/football';
+import { isNativeCapacitor, nativeHttpGet } from '../utils/platform';
 
-// Универсальный fetch: на сервере обращается напрямую, в браузере (Zero-Node.js режим) идет через локальный /api/proxy
-async function smartFetch(url: string, init?: RequestInit): Promise<Response> {
-  if (typeof window !== 'undefined') {
-    const proxyUrl = `/api/proxy?url=${encodeURIComponent(url)}`;
-    return fetch(proxyUrl, {
-      method: 'GET',
-      signal: init?.signal
-    });
+// Отслеживание временно недоступных внешних фидов (чтобы не ждать повторный таймаут при каждом авто-обновлении)
+const feedCooldownUntil = new Map<string, number>();
+const FEED_COOLDOWN_MS = 5 * 60 * 1000;
+
+function isFeedCoolingDown(feedKey: string): boolean {
+  const until = feedCooldownUntil.get(feedKey);
+  if (!until) return false;
+  if (Date.now() < until) return true;
+  feedCooldownUntil.delete(feedKey);
+  return false;
+}
+
+function markFeedCooldown(feedKey: string): void {
+  feedCooldownUntil.set(feedKey, Date.now() + FEED_COOLDOWN_MS);
+}
+
+// Универсальный fetch с безопасным таймаутом:
+// - Android/iOS APK (Capacitor): прямой нативный HTTP-запрос (без CORS и без прокси)
+// - Браузер / ПК .bat: через локальный /api/proxy
+// - Node.js сервер: прямой fetch
+async function smartFetch(
+  url: string,
+  init?: RequestInit,
+  timeoutMs: number = 4500
+): Promise<{ ok: boolean; status: number; text: () => Promise<string>; json: () => Promise<any> } | null> {
+  // 1. В нативном Android/iOS приложении используем CapacitorHttp
+  if (isNativeCapacitor()) {
+    const nativeRes = await nativeHttpGet(url, init?.headers, timeoutMs);
+    if (nativeRes) return nativeRes;
   }
-  return fetch(url, init);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    if (typeof window !== 'undefined' && !isNativeCapacitor()) {
+      const proxyUrl = `/api/proxy?url=${encodeURIComponent(url)}`;
+      return await fetch(proxyUrl, {
+        method: 'GET',
+        signal: controller.signal
+      });
+    }
+    const { signal: _ignoredSignal, ...restInit } = init || {};
+    return await fetch(url, {
+      ...restInit,
+      signal: controller.signal
+    });
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // Comprehensive dictionary for country names in Russian
@@ -445,10 +487,9 @@ export async function parseFlashscoreFeed(): Promise<MatchAnalysis[]> {
         headers: {
           'x-fsign': 'SW9D1eZo',
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-        },
-        signal: AbortSignal.timeout(5000)
-      });
-      if (!res.ok) continue;
+        }
+      }, 4500);
+      if (!res || !res.ok) continue;
 
       const text = await res.text();
       const blocks = text.split('~');
@@ -482,87 +523,100 @@ export async function parseFlashscoreFeed(): Promise<MatchAnalysis[]> {
 
         const ab = fields['AB'] || '1';
         const ac = fields['AC'] || '1';
-        const hasAO = fields['AO'] !== undefined;
-
         const startTimestamp = parseInt(fields['AD'] || '0', 10);
+        const phaseTimestamp = parseInt(fields['AO'] || '0', 10);
         const nowSeconds = Math.floor(Date.now() / 1000);
         const elapsedMinutes = startTimestamp > 0 ? Math.floor((nowSeconds - startTimestamp) / 60) : 0;
 
         // В протоколе FlashScore:
-        // AO - Actual Over (отметка окончания матча)
-        // AC: 3=FT (Завершен), 4=AET (Завершен ДВ), 5=AP (Завершен Пен), 8/9/10/11/12/13/37/38/43/54=Окончен/Отменен
-        // AC: 1=1-й тайм, 2=2-й тайм, 17/18=Перерыв, 42=ДВ, 46=Пен.
-        const isExplicitFinished = hasAO || 
-          ['3', '4', '5', '8', '9', '10', '11', '12', '13', '37', '38', '43', '54'].includes(ac) || 
-          ['8', '9', '10', '11', '12', '13'].includes(ab);
+        // AB (Event Stage): 1 = Не начался (Scheduled), 2 = Идёт (Live), 3 = Завершен / Отложен / Отменен (Finished)
+        // AC (Event Substage):
+        //   При AB=1: 1 = Запланирован
+        //   При AB=2: 12 = 1-й тайм (AO = timestamp старта 1-го тайма), 38 = Перерыв, 13 = 2-й тайм (AO = timestamp старта 2-го тайма),
+        //             6/7/42/43 = Доп. время, 8/46 = Пенальти, 17/18 = Перерыв (legacy)
+        //   При AB=3: 3 = FT (Завершен), 10 = Завершен ДВ (AET), 11 = Завершен Пен (AP), 4/5/37/54 = Отложен / Отменен / Прерван
+        const isExtraOrPen = ['6', '7', '8', '42', '43', '46'].includes(ac);
+        const isPostponedOrCancelled = ab === '3' && ['4', '5', '37', '54'].includes(ac);
+        const isStaleLive = ab === '2' && startTimestamp > 0 && elapsedMinutes > 150 && !isExtraOrPen;
 
-        // Футбольный матч длится ~95-100 минут. Если прошло более 120 минут с момента старта и нет признаков доп. времени/пенальти - матч завершен!
-        const isTimeOver = startTimestamp > 0 && elapsedMinutes > 120 && !['42', '46'].includes(ac);
+        const isUpcoming = ab === '1';
+        const isLive = ab === '2' && !isStaleLive;
+        const isFinished = ab === '3' || isStaleLive || (!isUpcoming && !isLive);
 
-        const isFinished = isExplicitFinished || isTimeOver;
+        const status: MatchStatus = isLive ? 'live' : isUpcoming ? 'upcoming' : 'finished';
 
-        const isLive = !isFinished && (
-          ['2', '17', '18', '42', '43', '46'].includes(ab) || 
-          ['1', '2', '17', '18', '42', '46'].includes(ac)
-        );
+        const parsedHome = fields['AG'] !== undefined && fields['AG'] !== '' ? parseInt(fields['AG'], 10) : NaN;
+        const parsedAway = fields['AH'] !== undefined && fields['AH'] !== '' ? parseInt(fields['AH'], 10) : NaN;
 
-        const status = isFinished 
-          ? 'finished' 
-          : isLive 
-          ? 'live' 
-          : (startTimestamp * 1000 > Date.now() ? 'upcoming' : 'finished');
+        const homeScore = isUpcoming
+          ? undefined
+          : !Number.isNaN(parsedHome)
+          ? parsedHome
+          : isLive
+          ? 0
+          : undefined;
+        const awayScore = isUpcoming
+          ? undefined
+          : !Number.isNaN(parsedAway)
+          ? parsedAway
+          : isLive
+          ? 0
+          : undefined;
 
-        const homeScore = fields['AG'] !== undefined ? parseInt(fields['AG'], 10) : undefined;
-        const awayScore = fields['AH'] !== undefined ? parseInt(fields['AH'], 10) : undefined;
-        const halfTimeScore = (fields['AS'] !== undefined && fields['AT'] !== undefined)
-          ? `${fields['AS']}:${fields['AT']}`
+        const htHomeRaw = fields['BC'] ?? fields['AS'];
+        const htAwayRaw = fields['BD'] ?? fields['AT'];
+        const halfTimeScore = (htHomeRaw !== undefined && htHomeRaw !== '' && htAwayRaw !== undefined && htAwayRaw !== '')
+          ? `${htHomeRaw}:${htAwayRaw}`
           : undefined;
 
         let liveMinute: number | undefined;
         let livePeriod: string | undefined;
 
         if (isLive) {
-          if (ac === '17' || ac === '18' || ab === '17' || ab === '18') {
+          if (ac === '38' || ac === '17' || ac === '18') {
             livePeriod = 'Перерыв';
             liveMinute = 45;
-          } else if (ac === '1' || ab === '2') {
-            livePeriod = '1-й тайм';
-            if (startTimestamp > 0) {
-              const diffMin = Math.floor((nowSeconds - startTimestamp) / 60);
-              liveMinute = Math.min(45, Math.max(1, diffMin > 0 && diffMin < 65 ? diffMin : 30));
-            } else {
-              liveMinute = 28;
+          } else if (ac === '12') {
+            const refStart = phaseTimestamp > 0 ? phaseTimestamp : startTimestamp;
+            const rawMin = refStart > 0 ? Math.floor((nowSeconds - refStart) / 60) : 25;
+            liveMinute = Math.min(45, Math.max(1, rawMin > 0 && rawMin < 65 ? rawMin : 25));
+            livePeriod = rawMin > 45 ? "45+'" : '1-й тайм';
+          } else if (ac === '13') {
+            let secondHalfMin = 65;
+            if (phaseTimestamp > 0) {
+              const secondHalfElapsed = Math.floor((nowSeconds - phaseTimestamp) / 60);
+              secondHalfMin = 45 + Math.max(1, secondHalfElapsed);
+            } else if (startTimestamp > 0) {
+              secondHalfMin = 45 + Math.max(1, elapsedMinutes - 60);
             }
-          } else if (ac === '2' || ab === '3') {
-            if (startTimestamp > 0) {
-              const elapsedFromStart = Math.floor((nowSeconds - startTimestamp) / 60);
-              const secondHalfMin = 45 + Math.max(1, elapsedFromStart - 60);
-              liveMinute = Math.min(95, Math.max(46, secondHalfMin));
-            } else {
-              liveMinute = 67;
-            }
-            livePeriod = (liveMinute >= 90) ? "90+'" : '2-й тайм';
-          } else if (ac === '42' || ac === '43') {
+            liveMinute = Math.min(95, Math.max(46, secondHalfMin));
+            livePeriod = liveMinute >= 90 ? "90+'" : '2-й тайм';
+          } else if (ac === '6' || ac === '7' || ac === '42' || ac === '43') {
             liveMinute = 105;
             livePeriod = 'Доп. время';
-          } else if (ac === '46') {
+          } else if (ac === '8' || ac === '46') {
             liveMinute = 120;
             livePeriod = 'Пенальти';
           } else {
-            liveMinute = 75;
-            livePeriod = '2-й тайм';
+            const fallbackMin = startTimestamp > 0 ? Math.max(1, Math.min(90, elapsedMinutes)) : 45;
+            liveMinute = fallbackMin;
+            livePeriod = fallbackMin <= 45 ? '1-й тайм' : '2-й тайм';
           }
         } else if (isFinished) {
-          livePeriod = 'Матч завершен';
+          livePeriod = isPostponedOrCancelled && homeScore === undefined ? 'Отложен' : 'Матч завершен';
           liveMinute = undefined;
         }
 
         // Display time formatting
         let displayTime = 'Сегодня';
         if (isFinished) {
-          displayTime = 'Завершен';
+          displayTime = isPostponedOrCancelled && homeScore === undefined ? 'Отложен' : 'Завершен';
         } else if (isLive) {
-          displayTime = liveMinute ? (liveMinute >= 90 ? "Идёт (90+')" : `Идёт (${liveMinute}')`) : 'Идёт сейчас';
+          if (livePeriod === 'Перерыв') {
+            displayTime = 'Перерыв';
+          } else {
+            displayTime = liveMinute ? (liveMinute >= 90 ? "Идёт (90+')" : `Идёт (${liveMinute}')`) : 'Идёт сейчас';
+          }
         } else if (startTimestamp > 0) {
           const matchDate = new Date(startTimestamp * 1000);
           const hours = String(matchDate.getHours()).padStart(2, '0');
@@ -693,8 +747,8 @@ export async function parseFlashscoreFeed(): Promise<MatchAnalysis[]> {
           }
         });
       }
-    } catch (e) {
-      console.warn('FlashScore fetch error:', e);
+    } catch {
+      // Переход к следующему фиду без засорения логов
     }
   }
 
@@ -707,19 +761,20 @@ export async function parseFlashscoreFeed(): Promise<MatchAnalysis[]> {
 export async function parseFonbetFlashscoreFeed(): Promise<MatchAnalysis[]> {
   const result: MatchAnalysis[] = [];
 
-  try {
-    const res = await smartFetch(
-      'https://line52w.bk6bba-resources.com/events/list?lang=ru&version=0&scopeMarket=1600',
-      {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-          'Accept': 'application/json'
+  if (!isFeedCoolingDown('fonbet')) {
+    try {
+      const res = await smartFetch(
+        'https://line52w.bk6bba-resources.com/events/list?lang=ru&version=0&scopeMarket=1600',
+        {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            'Accept': 'application/json'
+          }
         },
-        signal: AbortSignal.timeout(4000)
-      }
-    );
+        2200
+      );
 
-    if (res.ok) {
+      if (res && res.ok) {
       const data = await res.json();
       const sports: any[] = Array.isArray(data?.sports) ? data.sports : [];
       const footballSportIds = new Set<number>();
@@ -864,10 +919,13 @@ export async function parseFonbetFlashscoreFeed(): Promise<MatchAnalysis[]> {
             forecastNote: `Линия Fonbet · ${tournament}. Вероятность ТБ 2.5: ${predTotal}%.`
           }
         });
+        }
+      } else {
+        markFeedCooldown('fonbet');
       }
+    } catch {
+      markFeedCooldown('fonbet');
     }
-  } catch (e) {
-    console.warn('Fonbet direct feed fallback:', e);
   }
 
   if (result.length > 0) return result;
@@ -895,16 +953,23 @@ export async function parseBetBoomFeed(): Promise<MatchAnalysis[]> {
     'https://sport.betboom.ru/api/v1/events/prematch?sportId=1&lang=ru'
   ];
 
-  for (let uIdx = 0; uIdx < urls.length; uIdx++) {
-    try {
-      const res = await smartFetch(urls[uIdx], {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-          'Accept': 'application/json'
-        },
-        signal: AbortSignal.timeout(3500)
-      });
-      if (!res.ok) continue;
+  if (!isFeedCoolingDown('betboom')) {
+    for (let uIdx = 0; uIdx < urls.length; uIdx++) {
+      try {
+        const res = await smartFetch(
+          urls[uIdx],
+          {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+              'Accept': 'application/json'
+            }
+          },
+          2200
+        );
+        if (!res || !res.ok) {
+          markFeedCooldown('betboom');
+          continue;
+        }
 
       const data = await res.json();
       const rawEvents: any[] = Array.isArray(data)
@@ -1028,8 +1093,9 @@ export async function parseBetBoomFeed(): Promise<MatchAnalysis[]> {
           }
         });
       }
-    } catch {
-      // Переход к резервному фиду
+      } catch {
+        markFeedCooldown('betboom');
+      }
     }
   }
 
@@ -1072,16 +1138,23 @@ export async function parseSofaScoreFeed(): Promise<MatchAnalysis[]> {
 
   const seenIds = new Set<string>();
 
-  for (const url of urls) {
-    try {
-      const res = await smartFetch(url, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-          'Accept': 'application/json'
-        },
-        signal: AbortSignal.timeout(3500)
-      });
-      if (!res.ok) continue;
+  if (!isFeedCoolingDown('sofascore')) {
+    for (const url of urls) {
+      try {
+        const res = await smartFetch(
+          url,
+          {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+              'Accept': 'application/json'
+            }
+          },
+          2200
+        );
+        if (!res || !res.ok) {
+          markFeedCooldown('sofascore');
+          continue;
+        }
 
       const data = await res.json();
       const events: any[] = Array.isArray(data?.events) ? data.events : [];
@@ -1211,8 +1284,9 @@ export async function parseSofaScoreFeed(): Promise<MatchAnalysis[]> {
           }
         });
       }
-    } catch {
-      // Переход к резервному фиду
+      } catch {
+        markFeedCooldown('sofascore');
+      }
     }
   }
 
@@ -1233,9 +1307,11 @@ export async function parseSofaScoreFeed(): Promise<MatchAnalysis[]> {
  */
 export async function parseLiveScoreFeed(): Promise<MatchAnalysis[]> {
   const result: MatchAnalysis[] = [];
+  const nowUtc = new Date();
+  const todayYmd = `${nowUtc.getUTCFullYear()}${String(nowUtc.getUTCMonth() + 1).padStart(2, '0')}${String(nowUtc.getUTCDate()).padStart(2, '0')}`;
   const urls = [
     'https://prod-public-api.livescore.com/v1/api/app/live/soccer/0',
-    'https://prod-public-api.livescore.com/v1/api/app/date/soccer/20261104/0'
+    `https://prod-public-api.livescore.com/v1/api/app/date/soccer/${todayYmd}/0`
   ];
 
   const seenIds = new Set<string>();
@@ -1243,10 +1319,9 @@ export async function parseLiveScoreFeed(): Promise<MatchAnalysis[]> {
   for (const url of urls) {
     try {
       const res = await smartFetch(url, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-        signal: AbortSignal.timeout(4000)
-      });
-      if (!res.ok) continue;
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+      }, 4000);
+      if (!res || !res.ok) continue;
 
       const data = await res.json();
       const stages = data.Stages || [];
@@ -1302,13 +1377,16 @@ export async function parseLiveScoreFeed(): Promise<MatchAnalysis[]> {
           const isOverTime = kickoffDate !== null && elapsedMinutes > 120 && !eps.includes('ET') && !eps.includes('Pen');
           const isLateStoppageEnded = eps.includes('90+') && elapsedMinutes > 115;
 
+          const isPostponed = ['ABAN.', 'CAN.', 'POSTP.', 'INT.'].includes(epsUpper);
           const isFinished = isExplicitFinished || isOverTime || isLateStoppageEnded;
           const isLive = !isFinished && !isNotStarted && eps !== '';
 
           const status: MatchStatus = isFinished ? 'finished' : isLive ? 'live' : 'upcoming';
 
-          const homeScore = ev.Tr1 !== undefined && ev.Tr1 !== null ? parseInt(ev.Tr1, 10) : undefined;
-          const awayScore = ev.Tr2 !== undefined && ev.Tr2 !== null ? parseInt(ev.Tr2, 10) : undefined;
+          const parsedTr1 = ev.Tr1 !== undefined && ev.Tr1 !== null && ev.Tr1 !== '' ? parseInt(String(ev.Tr1), 10) : NaN;
+          const parsedTr2 = ev.Tr2 !== undefined && ev.Tr2 !== null && ev.Tr2 !== '' ? parseInt(String(ev.Tr2), 10) : NaN;
+          const homeScore = status === 'upcoming' ? undefined : (!Number.isNaN(parsedTr1) ? parsedTr1 : (isLive ? 0 : undefined));
+          const awayScore = status === 'upcoming' ? undefined : (!Number.isNaN(parsedTr2) ? parsedTr2 : (isLive ? 0 : undefined));
 
           let liveMinute: number | undefined;
           let livePeriod: string | undefined;
@@ -1328,14 +1406,18 @@ export async function parseLiveScoreFeed(): Promise<MatchAnalysis[]> {
               livePeriod = eps === 'HT' ? 'Перерыв' : liveMinute <= 45 ? '1-й тайм' : '2-й тайм';
             }
           } else if (isFinished) {
-            livePeriod = 'Матч завершен';
+            livePeriod = isPostponed && homeScore === undefined ? 'Отложен' : 'Матч завершен';
             liveMinute = undefined;
           }
 
           if (isFinished) {
-            displayTime = 'Завершен';
+            displayTime = isPostponed && homeScore === undefined ? 'Отложен' : 'Завершен';
           } else if (isLive) {
-            displayTime = liveMinute ? (liveMinute >= 90 ? "Идёт (90+')" : `Идёт (${liveMinute}')`) : `Идёт (${eps})`;
+            displayTime = livePeriod === 'Перерыв'
+              ? 'Перерыв'
+              : liveMinute
+              ? (liveMinute >= 90 ? "Идёт (90+')" : `Идёт (${liveMinute}')`)
+              : `Идёт (${eps})`;
           }
 
           const seed = parseInt(rawId.slice(-4), 10) || 1000;
@@ -1451,8 +1533,8 @@ export async function parseLiveScoreFeed(): Promise<MatchAnalysis[]> {
           });
         }
       }
-    } catch (e) {
-      console.warn('LiveScore fetch error:', e);
+    } catch {
+      // Переход к следующему фиду LiveScore
     }
   }
 
@@ -1478,8 +1560,8 @@ export async function parseESPNFeed(): Promise<MatchAnalysis[]> {
   for (const lg of leagues) {
     try {
       const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${lg.slug}/scoreboard`;
-      const res = await smartFetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(3500) });
-      if (!res.ok) continue;
+      const res = await smartFetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, 3500);
+      if (!res || !res.ok) continue;
       const data = await res.json();
       for (const ev of data.events || []) {
         const comps = ev.competitions?.[0];

@@ -1,6 +1,6 @@
 import React from 'react';
 import { FilterState } from '../types/football';
-import { Search, SlidersHorizontal, RotateCcw, Flame, Clock, Target, Activity } from 'lucide-react';
+import { Search, SlidersHorizontal, RotateCcw, Flame, Clock, Target, Activity, Timer } from 'lucide-react';
 
 interface FilterBarProps {
   filters: FilterState;
@@ -23,6 +23,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
     onFilterChange({
       sourceType: 'flashscore',
       status: 'all',
+      liveSignalFilter: 'all',
       timeRange: 'all',
       liveMinuteMin: 0,
       liveMinuteMax: 90,
@@ -38,6 +39,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   const isFiltered =
     filters.sourceType !== 'flashscore' ||
     filters.status !== 'all' ||
+    filters.liveSignalFilter !== 'all' ||
     filters.timeRange !== 'all' ||
     filters.minOver25Percent > 0 ||
     filters.minFirstHalfGoalPercent > 0 ||
@@ -217,6 +219,40 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           <SlidersHorizontal className="w-3.5 h-3.5" />
           Быстрые пресеты:
         </span>
+        <button
+          onClick={() =>
+            update(
+              filters.liveSignalFilter === 'brewing'
+                ? { liveSignalFilter: 'all' }
+                : { status: 'live', liveSignalFilter: 'brewing' }
+            )
+          }
+          className={`px-2.5 py-1 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 ${
+            filters.liveSignalFilter === 'brewing'
+              ? 'bg-rose-600 text-white font-semibold'
+              : 'bg-rose-50 dark:bg-rose-950/35 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-900/60 hover:bg-rose-100 dark:hover:bg-rose-950/60'
+          }`}
+        >
+          <Flame className="w-3 h-3" />
+          Назревает гол (Live)
+        </button>
+        <button
+          onClick={() =>
+            update(
+              filters.liveSignalFilter === 'first_half_0_0'
+                ? { liveSignalFilter: 'all' }
+                : { status: 'live', liveSignalFilter: 'first_half_0_0' }
+            )
+          }
+          className={`px-2.5 py-1 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 ${
+            filters.liveSignalFilter === 'first_half_0_0'
+              ? 'bg-amber-600 text-white font-semibold'
+              : 'bg-amber-50 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900/60 hover:bg-amber-100 dark:hover:bg-amber-950/60'
+          }`}
+        >
+          <Timer className="w-3 h-3" />
+          1Т 0:0 · Гол в 1-м тайме
+        </button>
         <button
           onClick={() => update({ minOver25Percent: 70 })}
           className={`px-2.5 py-1 rounded-md transition-colors shrink-0 flex items-center gap-1 ${

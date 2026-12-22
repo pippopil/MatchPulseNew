@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <radialGradient id="mp-bg" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#059669" />
+      <stop offset="100%" stop-color="#064e3b" />
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#mp-bg)" />
+  <polygon points="205,170 307,170 356,256 307,342 205,342 156,256" stroke="#ffffff" stroke-width="18" stroke-linejoin="round" />
+  <polygon points="256,214 294,242 279,288 233,288 218,242" stroke="#ffffff" stroke-width="12" stroke-linejoin="round" />
+  <path d="M256 214V170M294 242L340 222M279 288L307 342M233 288L205 342M218 242L172 222" stroke="#ffffff" stroke-width="11" stroke-linecap="round" />
+  <path d="M58 256H104L122 214L142 298L158 256" stroke="#ffffff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M354 256H372L390 176L412 332L432 226L448 256H454" stroke="#ffffff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

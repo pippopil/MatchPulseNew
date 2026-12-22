@@ -33,6 +33,35 @@
 
 ---
 
+## 📱 Мобильное приложение Android (APK) через GitHub Actions
+
+В проект встроен нативный проект **Android (`android/`)** на базе **Capacitor 7** с прямым нативным HTTP-клиентом (работает без прокси и CORS), локальным кэшем матчей для нестабильной сети, поддержкой кнопки «Назад», авто-паузой опроса в фоне и готовыми иконками.
+
+### Автоматическая сборка APK на GitHub:
+1. Отправьте (push) репозиторий на GitHub в ветку `main` или откройте вкладку **Actions** → **Build MatchPulse (Android APK & PC)** → **Run workflow**.
+2. После завершения сборки скачайте готовые артефакты прямо со страницы запуска:
+   - **`MatchPulse-android-debug-apk`** → `MatchPulse-android-debug.apk` (устанавливается сразу на любой Android 6.0+ без настройки ключей).
+   - **`MatchPulse-windows-launcher`** → `MatchPulse.bat` (один автономный файл для локального запуска на ПК).
+3. Чтобы автоматически создать **GitHub Release** с APK и `.bat`:
+   ```bash
+   git tag v1.0.0
+   git push origin v1.0.0
+   ```
+4. *(Опционально)* Для подписанного Release APK добавьте секреты репозитория в **Settings → Secrets and variables → Actions**:
+   - `ANDROID_KEYSTORE_BASE64` — ваш `.jks` файл в формате Base64
+   - `ANDROID_KEYSTORE_PASSWORD`
+   - `KEY_ALIAS`
+   - `KEY_PASSWORD`
+
+### Локальная синхронизация Android-проекта:
+```bash
+npm run cap:sync
+```
+
+> 💡 При открытии веб-версии со смартфона в Chrome/Safari приложение также работает как устанавливаемое **PWA** (кнопка установки в шапке).
+
+---
+
 ## 💻 Для разработчиков (ручной запуск и сборка)
 
 Если вы хотите вносить изменения в исходный код:

@@ -24,6 +24,7 @@ import { analyzeTotalCorners } from '../services/cornersAnalysisService';
 import { analyzeDrawProbability } from '../services/drawProbabilityService';
 import { analyzeTotalCards } from '../services/cardsAnalysisService';
 import { calculateMarketMargin, getMatchDefaultOdds } from '../services/marginCalculatorService';
+import { evaluateLiveGoalSignal } from '../services/liveGoalSignalService';
 import {
   analyzeH2HDominance,
   hasH2HAlertBeenSent,
@@ -91,6 +92,7 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
     ]);
     return res.isValid ? res.marginPercent : 0;
   }, [match]);
+  const liveGoalSignal = useMemo(() => evaluateLiveGoalSignal(match), [match]);
 
   const h2hDominance = useMemo(
     () =>
@@ -251,19 +253,21 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
             {match.status === 'live' ? (
               <>
                 <div className="text-2xl md:text-3xl font-extrabold font-mono tabular-nums tracking-wider text-neutral-900 dark:text-white">
-                  {match.homeScore} : {match.awayScore}
+                  {match.homeScore ?? 0} : {match.awayScore ?? 0}
                 </div>
                 <div className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400 mt-1">
-                  1-й тайм: {match.halfTimeScore || `${match.homeScore}:${match.awayScore}`}
+                  1-й тайм: {match.halfTimeScore || `${match.homeScore ?? 0}:${match.awayScore ?? 0}`}
                 </div>
               </>
             ) : match.status === 'finished' ? (
               <>
                 <div className="text-2xl md:text-3xl font-extrabold font-mono tabular-nums tracking-wider text-neutral-900 dark:text-white">
-                  {match.homeScore ?? 0} : {match.awayScore ?? 0}
+                  {match.homeScore !== undefined && match.awayScore !== undefined
+                    ? `${match.homeScore} : ${match.awayScore}`
+                    : '— : —'}
                 </div>
                 <div className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 mt-1 font-bold">
-                  Итоговый счет (FT)
+                  {match.displayTime === 'Отложен' ? 'Матч отложен' : 'Итоговый счет (FT)'}
                 </div>
               </>
             ) : (
@@ -329,6 +333,80 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
                 <Database className="w-3 h-3 text-emerald-500 dark:text-emerald-400" />
                 Выборка: {totalSampleMatches} матчей ({homeMatchesCount}+{awayMatchesCount}+{h2hMatchesCount} H2H)
               </span>
+            </div>
+          </div>
+        )}
+
+        {/* Real-Time Live Goal Brewing / 1st-Half 0:0 Signal Strip */}
+        {liveGoalSignal.hasAnySignal && (
+          <div
+            className={`mt-4 p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              liveGoalSignal.isGoalBrewing
+                ? 'bg-rose-50/80 dark:bg-rose-950/25 border-rose-300/80 dark:border-rose-800/70'
+                : 'bg-amber-50/80 dark:bg-amber-950/25 border-amber-300/80 dark:border-amber-800/70'
+            }`}
+          >
+            <div className="space-y-1 min-w-0">
+              {liveGoalSignal.isGoalBrewing && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                  <Flame className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                  <span className="font-bold text-neutral-900 dark:text-neutral-100">
+                    {liveGoalSignal.brewingSeverity === 'critical'
+                      ? 'Критическое давление — назревает гол'
+                      : 'По live-статистике назревает гол'}
+                  </span>
+                  <span className="text-neutral-400" aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums font-bold text-rose-600 dark:text-rose-400">
+                    Шанс в 15': {liveGoalSignal.next15MinGoalProb}%
+                  </span>
+                  <span className="text-neutral-400" aria-hidden="true">·</span>
+                  <span className="text-neutral-700 dark:text-neutral-300">
+                    Давит: <strong>{liveGoalSignal.attackingTeam}</strong>
+                  </span>
+                </div>
+              )}
+
+              {liveGoalSignal.isFirstHalf00GoalLikely && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                  <Timer className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span className="font-bold text-neutral-900 dark:text-neutral-100">
+                    1-й тайм 0:0 ({liveGoalSignal.liveMinute}') — ожидается гол до перерыва
+                  </span>
+                  <span className="text-neutral-400" aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums font-bold text-amber-700 dark:text-amber-300">
+                    Вероятность: {liveGoalSignal.firstHalf00RemainingProb}%
+                  </span>
+                  <span className="text-neutral-400" aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums text-neutral-600 dark:text-neutral-300">
+                    Осталось {liveGoalSignal.remainingMinutesHT} мин
+                  </span>
+                </div>
+              )}
+
+              <div className="text-[11px] font-mono tabular-nums text-neutral-600 dark:text-neutral-400">
+                {liveGoalSignal.brewingReason}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {liveGoalSignal.isFirstHalf00GoalLikely && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('first_half')}
+                  className="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-neutral-900 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 transition-colors whitespace-nowrap shrink-0"
+                >
+                  Анализ 1-го тайма
+                </button>
+              )}
+              {liveGoalSignal.isGoalBrewing && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('xg')}
+                  className="px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-rose-600 hover:bg-rose-500 text-white transition-colors whitespace-nowrap shrink-0"
+                >
+                  Live xG и моменты
+                </button>
+              )}
             </div>
           </div>
         )}

@@ -1,4 +1,5 @@
 import { TelegramConfig, MatchAnalysis, H2HDominanceAnalysis } from '../types/football';
+import { fetchWithTimeout, isNativeCapacitor, nativeHttpPost } from '../utils/platform';
 
 const TELEGRAM_CONFIG_KEY = 'matchpulse_telegram_config';
 
@@ -150,36 +151,52 @@ export async function sendTelegramMessage(
     return { success: false, message: 'Укажите токен бота и Chat ID' };
   }
 
-  // 1. Попытка отправки через серверный прокси (/api/telegram/send)
-  try {
-    const res = await fetch('/api/telegram/send', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: cleanToken, chatId: cleanChatId, text }),
-      signal: AbortSignal.timeout(6000)
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data.ok) return { success: true };
+  const payload = {
+    chat_id: cleanChatId,
+    text,
+    parse_mode: 'HTML',
+    disable_web_page_preview: true
+  };
+  const telegramUrl = `https://api.telegram.org/bot${cleanToken}/sendMessage`;
+
+  // 1. На Android/iOS (Capacitor) отправляем напрямую через нативный HTTP (без CORS)
+  if (isNativeCapacitor()) {
+    const nativeRes = await nativeHttpPost(telegramUrl, payload, undefined, 8000);
+    if (nativeRes) {
+      try {
+        const data = await nativeRes.json();
+        if (data?.ok) return { success: true };
+        return { success: false, message: data?.description || 'Ошибка Telegram API' };
+      } catch {
+        return { success: false, message: 'Некорректный ответ Telegram API' };
+      }
     }
-  } catch {
-    // Переход к прямому запросу
   }
 
-  // 2. Прямой запрос к Telegram Bot API
+  // 2. Попытка отправки через серверный прокси (/api/telegram/send) на ПК / веб-версии
+  if (!isNativeCapacitor()) {
+    try {
+      const res = await fetchWithTimeout('/api/telegram/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: cleanToken, chatId: cleanChatId, text }),
+      }, 6000);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.ok) return { success: true };
+      }
+    } catch {
+      // Переход к прямому запросу
+    }
+  }
+
+  // 3. Прямой запрос к Telegram Bot API
   try {
-    const telegramUrl = `https://api.telegram.org/bot${cleanToken}/sendMessage`;
-    const res = await fetch(telegramUrl, {
+    const res = await fetchWithTimeout(telegramUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: cleanChatId,
-        text,
-        parse_mode: 'HTML',
-        disable_web_page_preview: true
-      }),
-      signal: AbortSignal.timeout(7000)
-    });
+      body: JSON.stringify(payload),
+    }, 7000);
 
     const data = await res.json();
     if (data.ok) {

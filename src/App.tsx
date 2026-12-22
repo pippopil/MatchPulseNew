@@ -19,6 +19,15 @@ import { FilterBar } from './components/FilterBar';
 import { MatchList } from './components/MatchList';
 import { MatchDetail } from './components/MatchDetail';
 import { TelegramSettingsModal } from './components/TelegramSettingsModal';
+import { LiveGoalRadarBanner } from './components/LiveGoalRadarBanner';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { evaluateLiveGoalSignal } from './services/liveGoalSignalService';
+import {
+  hideNativeSplashScreen,
+  isNativeCapacitor,
+  loadCachedMatches,
+  syncNativeStatusBar
+} from './utils/platform';
 import { 
   Activity, 
   Flame, 
@@ -32,9 +41,13 @@ import {
 } from 'lucide-react';
 
 export default function App() {
-  const [matches, setMatches] = useState<MatchAnalysis[]>(() => getInitialMatchData());
+  const [matches, setMatches] = useState<MatchAnalysis[]>(() => {
+    const cached = loadCachedMatches('flashscore');
+    return cached?.matches && cached.matches.length > 0 ? cached.matches : getInitialMatchData();
+  });
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(() => matches[0]?.id || null);
   const [isMonitoring, setIsMonitoring] = useState<boolean>(true);
+  const [isAppActive, setIsAppActive] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [refreshInterval, setRefreshInterval] = useState<number>(15);
   const [countdown, setCountdown] = useState<number>(15);
@@ -51,6 +64,7 @@ export default function App() {
   const [filters, setFilters] = useState<FilterState>({
     sourceType: 'flashscore',
     status: 'all',
+    liveSignalFilter: 'all',
     timeRange: 'all',
     liveMinuteMin: 0,
     liveMinuteMax: 90,
@@ -62,14 +76,68 @@ export default function App() {
     tournament: 'all'
   });
 
-  // Dark mode effect
+  // Dark mode + native Android status bar sync
   useEffect(() => {
     if (isDark) {
       document.documentElement.classList.add('dark');
     } else {
       document.documentElement.classList.remove('dark');
     }
+    syncNativeStatusBar(isDark);
   }, [isDark]);
+
+  // Ref for modal state inside hardware Back button handler
+  const isTelegramModalOpenRef = useRef(isTelegramModalOpen);
+  isTelegramModalOpenRef.current = isTelegramModalOpen;
+
+  // Native Android lifecycle: hide splash, pause polling in background, handle hardware Back button
+  useEffect(() => {
+    hideNativeSplashScreen();
+
+    const handleVisibility = () => {
+      setIsAppActive(document.visibilityState !== 'hidden');
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    let cleanupListeners: Array<() => void> = [];
+    let cancelled = false;
+
+    if (isNativeCapacitor()) {
+      import('@capacitor/app')
+        .then(async ({ App: CapApp }) => {
+          if (cancelled) return;
+
+          const stateHandle = await CapApp.addListener('appStateChange', ({ isActive }) => {
+            setIsAppActive(isActive);
+          });
+          cleanupListeners.push(() => {
+            stateHandle.remove().catch(() => {});
+          });
+
+          const backHandle = await CapApp.addListener('backButton', () => {
+            if (isTelegramModalOpenRef.current) {
+              setIsTelegramModalOpen(false);
+              return;
+            }
+            if (window.scrollY > 120) {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              return;
+            }
+            CapApp.exitApp().catch(() => {});
+          });
+          cleanupListeners.push(() => {
+            backHandle.remove().catch(() => {});
+          });
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      cleanupListeners.forEach((fn) => fn());
+    };
+  }, []);
 
   // Запуск парсера при монтировании и при переключении источника
   useEffect(() => {
@@ -111,6 +179,15 @@ export default function App() {
       // 1. Status filter
       if (filters.status !== 'all' && match.status !== filters.status) {
         return false;
+      }
+
+      // 1B. Live goal signal filter (brewing goal / 1st-half 0:0)
+      if (filters.liveSignalFilter !== 'all') {
+        if (match.status !== 'live') return false;
+        const sig = evaluateLiveGoalSignal(match);
+        if (filters.liveSignalFilter === 'brewing' && !sig.isGoalBrewing) return false;
+        if (filters.liveSignalFilter === 'first_half_0_0' && !sig.isFirstHalf00GoalLikely) return false;
+        if (filters.liveSignalFilter === 'any_signal' && !sig.hasAnySignal) return false;
       }
 
       // 2. Search query (team or tournament)
@@ -199,9 +276,9 @@ export default function App() {
     };
   }, [selectedMatch, telegramConfig]);
 
-  // Real-time loop (countdown & sync with parser)
+  // Real-time loop (countdown & sync with parser; automatically pauses when app is in background)
   useEffect(() => {
-    if (!isMonitoring) return;
+    if (!isMonitoring || !isAppActive) return;
 
     const timer = setInterval(() => {
       setCountdown((prev) => {
@@ -245,7 +322,7 @@ export default function App() {
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [isMonitoring, refreshInterval, filters.sourceType, telegramConfig]);
+  }, [isMonitoring, isAppActive, refreshInterval, filters.sourceType, telegramConfig]);
 
   // Manual refresh handler
   const handleManualRefresh = async () => {
@@ -358,6 +435,24 @@ export default function App() {
           filteredCount={filteredMatches.length}
         />
 
+        {/* Real-Time Live Goal Brewing & 1st-Half 0:0 Radar */}
+        <LiveGoalRadarBanner
+          matches={matches}
+          selectedMatchId={selectedMatchId}
+          activeSignalFilter={filters.liveSignalFilter}
+          onSelectMatch={(m) => {
+            setSelectedMatchId(m.id);
+            window.scrollTo({ top: 180, behavior: 'smooth' });
+          }}
+          onSignalFilterChange={(signalFilter) =>
+            setFilters((prev) => ({
+              ...prev,
+              status: signalFilter === 'all' ? 'all' : 'live',
+              liveSignalFilter: signalFilter
+            }))
+          }
+        />
+
         {/* Selected Match Detailed Analytics Card */}
         {selectedMatch && (
           <div className="space-y-3">
@@ -402,6 +497,7 @@ export default function App() {
               setFilters({
                 sourceType: 'flashscore',
                 status: 'all',
+                liveSignalFilter: 'all',
                 timeRange: 'all',
                 liveMinuteMin: 0,
                 liveMinuteMax: 90,
@@ -451,8 +547,11 @@ export default function App() {
         }}
       />
 
+      {/* Offline Connectivity Banner */}
+      <OfflineIndicator />
+
       {/* Footer */}
-      <footer className="mt-16 border-t border-neutral-200 dark:border-neutral-800 py-6 text-center text-xs text-neutral-500">
+      <footer className="mt-16 border-t border-neutral-200 dark:border-neutral-800 py-6 safe-area-bottom text-center text-xs text-neutral-500 px-4">
         <p>MatchPulse Analytics · Парсер данных BetBoom, Fonbet, SofaScore и Flashscore · Расчет 15-минутных интервалов голов и H2H очных встреч</p>
       </footer>
     </div>
