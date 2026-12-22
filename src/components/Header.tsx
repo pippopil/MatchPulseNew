@@ -34,6 +34,9 @@ interface HeaderProps {
   onSourceChange: (source: DataSourceType) => void;
   onOpenTelegramSettings: () => void;
   isTelegramEnabled: boolean;
+  appVersion?: string;
+  hasUpdate?: boolean;
+  onOpenUpdate?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -52,7 +55,10 @@ export const Header: React.FC<HeaderProps> = ({
   currentSource,
   onSourceChange,
   onOpenTelegramSettings,
-  isTelegramEnabled
+  isTelegramEnabled,
+  appVersion,
+  hasUpdate,
+  onOpenUpdate
 }) => {
   const isNative = isNativeCapacitor();
 
@@ -226,6 +232,28 @@ export const Header: React.FC<HeaderProps> = ({
                 <MonitorDown className="w-3.5 h-3.5" />
                 <span className="hidden md:inline">ПК (.bat)</span>
               </a>
+            )}
+
+            {/* Version & In-App Update Button (desktop; mobile lives in Settings tab) */}
+            {onOpenUpdate && appVersion && (
+              <button
+                type="button"
+                onClick={onOpenUpdate}
+                className={`hidden lg:flex px-2.5 py-1.5 text-xs font-mono font-semibold rounded-lg border transition-colors items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                  hasUpdate
+                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60'
+                    : 'bg-neutral-100 dark:bg-neutral-800 border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white'
+                }`}
+                title={hasUpdate ? 'Доступна новая версия MatchPulse — нажмите для обновления' : 'Проверить обновления MatchPulse'}
+              >
+                <span>v{appVersion}</span>
+                {hasUpdate && (
+                  <span className="flex h-2 w-2 relative">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                  </span>
+                )}
+              </button>
             )}
 
             {/* Dark / Light Mode Toggle */}

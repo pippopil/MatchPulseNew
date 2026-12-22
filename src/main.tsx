@@ -4,10 +4,10 @@ import App from './App.tsx';
 import './index.css';
 import { isNativeCapacitor } from './utils/platform';
 
-// Регистрируем Service Worker только в веб-браузере / PWA.
+// Регистрируем Service Worker только в production веб-сборке / PWA.
 // Внутри нативного Android APK (Capacitor) бандл уже упакован локально,
-// поэтому SW отключаем во избежание кэширования старой версии после обновления APK.
-if (!isNativeCapacitor()) {
+// а в dev-режиме SW отключаем во избежание конфликтов с превью и кэширования старой версии.
+if (import.meta.env.PROD && !isNativeCapacitor()) {
   try {
     registerSW({
       immediate: true,

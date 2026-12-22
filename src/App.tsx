@@ -29,6 +29,13 @@ import {
   syncNativeStatusBar
 } from './utils/platform';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { UpdateModal } from './components/UpdateModal';
+import {
+  LocalAppInfo,
+  UpdateCheckResult,
+  getLocalAppInfo,
+  checkForAppUpdate
+} from './services/updateService';
 import {
   Bell,
   BarChart2,
@@ -39,6 +46,7 @@ import {
   Play,
   Pause,
   RotateCw,
+  RefreshCw,
   Send,
   Download,
   Moon,
@@ -63,6 +71,17 @@ export default function App() {
   const [isDark, setIsDark] = useState<boolean>(true);
   const [telegramConfig, setTelegramConfig] = useState<TelegramConfig>(() => getStoredTelegramConfig());
   const [isTelegramModalOpen, setIsTelegramModalOpen] = useState<boolean>(false);
+  const [appInfo, setAppInfo] = useState<LocalAppInfo>(() => ({
+    version: '1.0.0',
+    build: 0,
+    platform: isNativeCapacitor() ? 'android' : 'web',
+    repo: 'pippopil/MatchPulseNew',
+    canSelfUpdate: false
+  }));
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [isUpdateModalOpen, setIsUpdateModalOpen] = useState<boolean>(false);
+  const [isCheckingUpdate, setIsCheckingUpdate] = useState<boolean>(false);
+  const [updateError, setUpdateError] = useState<string | null>(null);
   const [recentNotification, setRecentNotification] = useState<{
     id: string;
     title: string;
@@ -96,6 +115,8 @@ export default function App() {
   }, [isDark]);
 
   // Refs for hardware Back button handler
+  const isUpdateModalOpenRef = useRef(isUpdateModalOpen);
+  isUpdateModalOpenRef.current = isUpdateModalOpen;
   const isTelegramModalOpenRef = useRef(isTelegramModalOpen);
   isTelegramModalOpenRef.current = isTelegramModalOpen;
   const mobileTabRef = useRef(mobileTab);
@@ -126,6 +147,10 @@ export default function App() {
           });
 
           const backHandle = await CapApp.addListener('backButton', () => {
+            if (isUpdateModalOpenRef.current) {
+              setIsUpdateModalOpen(false);
+              return;
+            }
             if (isTelegramModalOpenRef.current) {
               setIsTelegramModalOpen(false);
               return;
@@ -152,6 +177,47 @@ export default function App() {
       cancelled = true;
       document.removeEventListener('visibilitychange', handleVisibility);
       cleanupListeners.forEach((fn) => fn());
+    };
+  }, []);
+
+  // Manual & silent startup update check
+  const handleCheckForUpdates = async (silent = false) => {
+    if (!silent) {
+      setIsCheckingUpdate(true);
+      setUpdateError(null);
+    }
+    try {
+      const info = await getLocalAppInfo();
+      setAppInfo(info);
+      const result = await checkForAppUpdate(info);
+      setUpdateResult(result);
+    } catch (err) {
+      if (!silent) {
+        setUpdateError(err instanceof Error ? err.message : 'Не удалось проверить обновления');
+      }
+    } finally {
+      if (!silent) {
+        setIsCheckingUpdate(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    getLocalAppInfo()
+      .then((info) => {
+        if (!active) return null;
+        setAppInfo(info);
+        return checkForAppUpdate(info);
+      })
+      .then((res) => {
+        if (active && res) setUpdateResult(res);
+      })
+      .catch(() => {
+        // Silent check on startup should not bother user
+      });
+    return () => {
+      active = false;
     };
   }, []);
 
@@ -444,6 +510,9 @@ export default function App() {
         onSourceChange={(source) => setFilters((prev) => ({ ...prev, sourceType: source }))}
         onOpenTelegramSettings={() => setIsTelegramModalOpen(true)}
         isTelegramEnabled={telegramConfig.enabled}
+        appVersion={appInfo.version}
+        hasUpdate={Boolean(updateResult?.hasUpdate)}
+        onOpenUpdate={() => setIsUpdateModalOpen(true)}
       />
 
       {/* Main Container */}
@@ -812,6 +881,43 @@ export default function App() {
               <div className="rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 divide-y divide-neutral-200 dark:divide-neutral-800 overflow-hidden">
                 <button
                   type="button"
+                  onClick={() => setIsUpdateModalOpen(true)}
+                  className="w-full p-4 flex items-center justify-between text-left hover:bg-neutral-50 dark:hover:bg-neutral-800/40 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                        updateResult?.hasUpdate
+                          ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
+                          : 'bg-neutral-200 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200'
+                      }`}
+                    >
+                      <RefreshCw className={`w-4 h-4 ${isCheckingUpdate ? 'animate-spin' : ''}`} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-neutral-900 dark:text-white">
+                        Обновление приложения
+                      </div>
+                      <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                        {updateResult?.hasUpdate
+                          ? `Доступна v${updateResult.latestVersion} (сборка #${updateResult.latestBuild})`
+                          : `Установлена v${appInfo.version}${appInfo.build > 0 ? ` (#${appInfo.build})` : ''}`}
+                      </div>
+                    </div>
+                  </div>
+                  {updateResult?.hasUpdate ? (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold shrink-0">
+                      Обновить
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+                      Проверить
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setIsTelegramModalOpen(true)}
                   className="w-full p-4 flex items-center justify-between text-left hover:bg-neutral-50 dark:hover:bg-neutral-800/40 transition-colors"
                 >
@@ -906,7 +1012,7 @@ export default function App() {
               </div>
 
               <p className="text-[11px] text-center text-neutral-500 px-2 pt-1">
-                MatchPulse Analytics · {isNative ? 'Android' : 'Web / Mobile'} · Анализ 15-минутных интервалов, быстрого гола и H2H
+                MatchPulse v{appInfo.version}{appInfo.build > 0 ? ` (#${appInfo.build})` : ''} · {isNative ? 'Android' : appInfo.platform === 'windows-exe' ? 'Windows EXE' : 'Web / Mobile'} · Анализ 15-мин интервалов и H2H
               </p>
             </div>
           )}
@@ -1004,9 +1110,11 @@ export default function App() {
           >
             <div className="relative">
               <Settings2 className="w-5 h-5" />
-              {telegramConfig.enabled && (
+              {updateResult?.hasUpdate ? (
+                <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+              ) : telegramConfig.enabled ? (
                 <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-sky-500" />
-              )}
+              ) : null}
             </div>
             <span>Настройки</span>
             {mobileTab === 'settings' && (
@@ -1048,6 +1156,17 @@ export default function App() {
           setTelegramConfig(newCfg);
           saveStoredTelegramConfig(newCfg);
         }}
+      />
+
+      {/* In-App Update Modal */}
+      <UpdateModal
+        isOpen={isUpdateModalOpen}
+        onClose={() => setIsUpdateModalOpen(false)}
+        appInfo={appInfo}
+        updateResult={updateResult}
+        isChecking={isCheckingUpdate}
+        checkError={updateError}
+        onCheckNow={() => handleCheckForUpdates(false)}
       />
 
       {/* Offline Connectivity Banner */}

@@ -53,12 +53,6 @@ jobs:
             npm install --legacy-peer-deps
           fi
 
-      - name: Build web assets (Vite + PWA)
-        run: npm run build:web
-
-      - name: Sync Capacitor Android project
-        run: npx cap sync android
-
       - name: Compute Android version
         id: version
         run: |
@@ -69,6 +63,16 @@ jobs:
             echo "version_name=1.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           fi
           echo "version_code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build web assets (Vite + PWA)
+        env:
+          VITE_APP_VERSION: ${{ steps.version.outputs.version_name }}
+          VITE_APP_BUILD: ${{ steps.version.outputs.version_code }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
+        run: npm run build:web
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
 
       - name: Build Debug APK (installable without keystore)
         working-directory: android
@@ -166,7 +170,22 @@ jobs:
             npm install --legacy-peer-deps
           fi
 
+      - name: Compute build version
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW_TAG="${GITHUB_REF#refs/tags/v}"
+            echo "version_name=${RAW_TAG}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version_name=1.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version_code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
       - name: Build web bundle & standalone MatchPulse.bat
+        env:
+          VITE_APP_VERSION: ${{ steps.version.outputs.version_name }}
+          VITE_APP_BUILD: ${{ steps.version.outputs.version_code }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
         run: npm run build
 
       - name: Upload Windows PC Launcher
@@ -200,10 +219,31 @@ jobs:
             npm install --legacy-peer-deps
           }
 
+      - name: Compute build version
+        id: version
+        shell: pwsh
+        run: |
+          $ref = $env:GITHUB_REF
+          if ($ref -like 'refs/tags/v*') {
+            $ver = $ref.Substring(11)
+          } else {
+            $ver = "1.0.$env:GITHUB_RUN_NUMBER"
+          }
+          "version_name=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version_code=$env:GITHUB_RUN_NUMBER" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
       - name: Build web assets (Vite + PWA)
+        env:
+          VITE_APP_VERSION: ${{ steps.version.outputs.version_name }}
+          VITE_APP_BUILD: ${{ steps.version.outputs.version_code }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
         run: npm run build:web
 
       - name: Generate C# host, assets.gz & icon
+        env:
+          VITE_APP_VERSION: ${{ steps.version.outputs.version_name }}
+          VITE_APP_BUILD: ${{ steps.version.outputs.version_code }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
         run: npm run build:exe-src
 
       - name: Compile standalone MatchPulse.exe (.NET Framework 4.x)
@@ -256,33 +296,47 @@ jobs:
           path: release-artifacts
           merge-multiple: true
 
-      - name: Publish versioned Release (v* tag)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            release-artifacts/*.apk
-            release-artifacts/MatchPulse.exe
-            release-artifacts/MatchPulse.bat
-          generate_release_notes: true
-          make_latest: 'true'
+      - name: Compute release tag & version manifest
+        id: rel
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW_VER="${GITHUB_REF#refs/tags/v}"
+            TAG_NAME="v${RAW_VER}"
+          else
+            RAW_VER="1.0.${GITHUB_RUN_NUMBER}"
+            TAG_NAME="v${RAW_VER}"
+          fi
+          echo "version=${RAW_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "build=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          cat > release-artifacts/version.json <<EOF
+          {
+            "version": "${RAW_VER}",
+            "build": ${GITHUB_RUN_NUMBER},
+            "tag": "${TAG_NAME}",
+            "repo": "${GITHUB_REPOSITORY}",
+            "publishedAt": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+          }
+          EOF
 
-      - name: Update latest Release (branch / manual build)
-        if: "!startsWith(github.ref, 'refs/tags/v')"
+      - name: Publish versioned Release (auto-numbered)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: "MatchPulse Latest (build #${{ github.run_number }})"
+          tag_name: ${{ steps.rel.outputs.tag }}
+          name: "MatchPulse v${{ steps.rel.outputs.version }} (сборка #${{ steps.rel.outputs.build }})"
           body: |
-            Актуальная автоматическая сборка MatchPulse из ветки `${{ github.ref_name }}` (коммит `${{ github.sha }}`, запуск `#${{ github.run_number }}`).
+            Автоматический релиз MatchPulse **v${{ steps.rel.outputs.version }}** (сборка `#${{ steps.rel.outputs.build }}`, ветка `${{ github.ref_name }}`, коммит `${{ github.sha }}`).
 
-            - `MatchPulse-android-debug.apk` — готовый APK для установки на Android (без keystore).
-            - `MatchPulse.exe` — автономный исполняемый файл для Windows (без Node.js и установки).
-            - `MatchPulse.bat` — альтернативный автономный скрипт-лаунчер для Windows.
+            - `MatchPulse-android-release.apk` / `MatchPulse-android-debug.apk` — APK для Android (обновляется прямо из приложения поверх установленной версии).
+            - `MatchPulse.exe` — автономный исполняемый файл для Windows (поддерживает самообновление из приложения без переустановки).
+            - `MatchPulse.bat` — альтернативный скрипт-лаунчер для Windows.
+            - `version.json` — манифест версии для проверки обновлений.
           files: |
             release-artifacts/*.apk
             release-artifacts/MatchPulse.exe
             release-artifacts/MatchPulse.bat
+            release-artifacts/version.json
+          generate_release_notes: true
           make_latest: 'true'
 
 

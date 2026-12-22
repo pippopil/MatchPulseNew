@@ -8,7 +8,16 @@ import { VitePWA } from 'vite-plugin-pwa';
 import { parseLiveAndUpcomingFootballMatches } from './src/server/realFootballParser';
 
 export default defineConfig(() => {
+  const appVersion = (process.env.VITE_APP_VERSION || '1.0.0').replace(/^v/, '');
+  const appBuild = Number.parseInt(process.env.VITE_APP_BUILD || '0', 10) || 0;
+  const githubRepo = process.env.VITE_GITHUB_REPO || 'pippopil/MatchPulseNew';
+
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+      __APP_BUILD__: JSON.stringify(appBuild),
+      __GITHUB_REPO__: JSON.stringify(githubRepo),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -90,7 +99,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),
@@ -141,6 +150,17 @@ export default defineConfig(() => {
                 res.end(JSON.stringify({ ok: false, description: err?.message || 'Telegram proxy error' }));
               }
             });
+          });
+
+          server.middlewares.use('/api/app-info', (_req, res) => {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.end(JSON.stringify({
+              version: appVersion,
+              build: appBuild,
+              platform: 'web',
+              repo: githubRepo,
+              canSelfUpdate: false,
+            }));
           });
 
           server.middlewares.use('/api/download-launcher', (_req, res) => {

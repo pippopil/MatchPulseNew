@@ -118,6 +118,19 @@ if (iconSource) {
   hasIcon = true;
 }
 
+// Compute sanitized assembly & app version strings
+const rawVersion = (process.env.VITE_APP_VERSION || '1.0.0').replace(/^v/i, '').trim() || '1.0.0';
+const versionParts = rawVersion
+  .split('.')
+  .map((p) => parseInt(p.replace(/\D/g, ''), 10))
+  .filter((n) => Number.isFinite(n) && n >= 0);
+const asmMaj = versionParts[0] ?? 1;
+const asmMin = versionParts[1] ?? 0;
+const asmPatch = versionParts[2] ?? 0;
+const appBuildNum = Math.max(0, parseInt(process.env.VITE_APP_BUILD || '0', 10) || 0);
+const asmVersion = `${asmMaj}.${asmMin}.${asmPatch}.0`;
+const githubRepo = (process.env.VITE_GITHUB_REPO || 'pippopil/MatchPulseNew').replace(/[^a-zA-Z0-9._/-]/g, '');
+
 // 3. Emit standalone pure C# 5 source compiled by Windows built-in csc.exe
 const csharpCode = `using System;
 using System.Collections.Generic;
@@ -133,11 +146,14 @@ using System.Threading;
 [assembly: AssemblyTitle("MatchPulse")]
 [assembly: AssemblyDescription("MatchPulse — автономная футбольная аналитика (без Node.js)")]
 [assembly: AssemblyProduct("MatchPulse Analytics")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("${asmVersion}")]
+[assembly: AssemblyFileVersion("${asmVersion}")]
 
 public class MatchPulseExeApp
 {
+    private const string AppVersion = "${rawVersion}";
+    private const int AppBuild = ${appBuildNum};
+    private const string GithubRepo = "${githubRepo}";
     private class AssetEntry
     {
         public string ContentType;
@@ -154,6 +170,12 @@ public class MatchPulseExeApp
         "sport.betboom.ru",
         "line52w.bk6bba-resources.com",
         "api.sofascore.com"
+    };
+    private static readonly string[] AllowedUpdateHosts = new string[]
+    {
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com"
     };
 
     [STAThread]
@@ -332,6 +354,19 @@ public class MatchPulseExeApp
                     return;
                 }
 
+                if (pathPart == "/api/app-info")
+                {
+                    string infoJson = "{\\"version\\":\\"" + EscapeJson(AppVersion) + "\\",\\"build\\":" + AppBuild.ToString() + ",\\"platform\\":\\"windows-exe\\",\\"repo\\":\\"" + EscapeJson(GithubRepo) + "\\",\\"canSelfUpdate\\":true}";
+                    SendText(stream, 200, "OK", "application/json; charset=utf-8", infoJson);
+                    return;
+                }
+
+                if (pathPart == "/api/self-update" && string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase))
+                {
+                    HandleSelfUpdate(stream, body);
+                    return;
+                }
+
                 if (pathPart == "/api/download-launcher")
                 {
                     if (!string.IsNullOrEmpty(_selfExePath) && File.Exists(_selfExePath))
@@ -471,6 +506,172 @@ public class MatchPulseExeApp
         catch (Exception ex)
         {
             SendText(stream, 500, "Internal Server Error", "application/json; charset=utf-8", "{\\"ok\\":false,\\"description\\":\\"" + EscapeJson(ex.Message) + "\\"}");
+        }
+    }
+
+    private static bool IsAllowedUpdateUri(Uri uri)
+    {
+        if (uri == null || !string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        for (int i = 0; i < AllowedUpdateHosts.Length; i++)
+        {
+            if (string.Equals(uri.Host, AllowedUpdateHosts[i], StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void HandleSelfUpdate(NetworkStream stream, string body)
+    {
+        string newExePath = "";
+        try
+        {
+            string downloadUrl = ExtractJsonString(body, "downloadUrl");
+            Uri uri;
+            if (string.IsNullOrEmpty(downloadUrl) || !Uri.TryCreate(downloadUrl, UriKind.Absolute, out uri) || !IsAllowedUpdateUri(uri))
+            {
+                SendText(stream, 400, "Bad Request", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Недопустимый источник обновления\\"}");
+                return;
+            }
+
+            if (string.IsNullOrEmpty(_selfExePath) || !File.Exists(_selfExePath))
+            {
+                SendText(stream, 500, "Internal Server Error", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"Не удалось определить путь к MatchPulse.exe\\"}");
+                return;
+            }
+
+            newExePath = _selfExePath + ".new";
+            if (File.Exists(newExePath))
+            {
+                File.Delete(newExePath);
+            }
+
+            Uri currentUri = uri;
+            int redirects = 0;
+            HttpWebResponse resp = null;
+            while (true)
+            {
+                if (!IsAllowedUpdateUri(currentUri))
+                {
+                    throw new Exception("Редирект на неразрешённый хост.");
+                }
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(currentUri);
+                req.Method = "GET";
+                req.AllowAutoRedirect = false;
+                req.Timeout = 30000;
+                req.ReadWriteTimeout = 30000;
+                req.UserAgent = "MatchPulse-Windows-Updater";
+                resp = (HttpWebResponse)req.GetResponse();
+                int status = (int)resp.StatusCode;
+                if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308)
+                {
+                    if (++redirects > 6)
+                    {
+                        resp.Close();
+                        throw new Exception("Слишком много перенаправлений.");
+                    }
+                    string loc = resp.Headers["Location"];
+                    resp.Close();
+                    if (string.IsNullOrEmpty(loc))
+                    {
+                        throw new Exception("Пустой адрес перенаправления.");
+                    }
+                    currentUri = new Uri(currentUri, loc);
+                    continue;
+                }
+                break;
+            }
+
+            using (resp)
+            using (Stream rs = resp.GetResponseStream())
+            using (FileStream fs = new FileStream(newExePath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                byte[] buf = new byte[16384];
+                int read;
+                while ((read = rs.Read(buf, 0, buf.Length)) > 0)
+                {
+                    fs.Write(buf, 0, read);
+                }
+                fs.Flush();
+            }
+
+            FileInfo fi = new FileInfo(newExePath);
+            if (!fi.Exists || fi.Length < 100 * 1024)
+            {
+                throw new Exception("Скачанный файл обновления слишком мал или повреждён.");
+            }
+            using (FileStream checkFs = File.OpenRead(newExePath))
+            {
+                int b0 = checkFs.ReadByte();
+                int b1 = checkFs.ReadByte();
+                if (b0 != 0x4D || b1 != 0x5A) // 'MZ'
+                {
+                    throw new Exception("Скачанный файл не является исполняемым файлом Windows (.exe).");
+                }
+            }
+
+            int currentPid = Process.GetCurrentProcess().Id;
+            string scriptPath = Path.Combine(Path.GetTempPath(), "matchpulse_update_" + currentPid.ToString() + ".cmd");
+            string exeEsc = _selfExePath.Replace("%", "%%");
+            string newEsc = newExePath.Replace("%", "%%");
+            StringBuilder cmd = new StringBuilder();
+            cmd.Append("@echo off\\r\\n");
+            cmd.Append("set /a tries=0\\r\\n");
+            cmd.Append(":waitloop\\r\\n");
+            cmd.Append("tasklist /FI \\"PID eq ").Append(currentPid).Append("\\" 2>NUL | find /I \\"").Append(currentPid).Append("\\" >NUL\\r\\n");
+            cmd.Append("if not errorlevel 1 (\\r\\n");
+            cmd.Append("  set /a tries+=1\\r\\n");
+            cmd.Append("  if %tries% GEQ 20 goto :swap\\r\\n");
+            cmd.Append("  ping -n 2 127.0.0.1 >NUL\\r\\n");
+            cmd.Append("  goto :waitloop\\r\\n");
+            cmd.Append(")\\r\\n");
+            cmd.Append(":swap\\r\\n");
+            cmd.Append("set /a mv=0\\r\\n");
+            cmd.Append(":mvloop\\r\\n");
+            cmd.Append("move /Y \\"").Append(newEsc).Append("\\" \\"").Append(exeEsc).Append("\\" >NUL 2>&1\\r\\n");
+            cmd.Append("if errorlevel 1 (\\r\\n");
+            cmd.Append("  set /a mv+=1\\r\\n");
+            cmd.Append("  if %mv% GEQ 12 goto :cleanup\\r\\n");
+            cmd.Append("  ping -n 2 127.0.0.1 >NUL\\r\\n");
+            cmd.Append("  goto :mvloop\\r\\n");
+            cmd.Append(")\\r\\n");
+            cmd.Append("start \\"\\" \\"").Append(exeEsc).Append("\\"\\r\\n");
+            cmd.Append(":cleanup\\r\\n");
+            cmd.Append("del /F /Q \\"%~f0\\" >NUL 2>&1\\r\\n");
+            File.WriteAllText(scriptPath, cmd.ToString(), Encoding.Default);
+
+            SendText(stream, 200, "OK", "application/json; charset=utf-8", "{\\"ok\\":true,\\"restarting\\":true}");
+
+            ThreadPool.QueueUserWorkItem(delegate(object _)
+            {
+                Thread.Sleep(500);
+                try
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo("cmd.exe", "/c \\"" + scriptPath + "\\"");
+                    psi.CreateNoWindow = true;
+                    psi.UseShellExecute = false;
+                    psi.WindowStyle = ProcessWindowStyle.Hidden;
+                    Process.Start(psi);
+                }
+                catch { }
+                Environment.Exit(0);
+            });
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(newExePath) && File.Exists(newExePath))
+                {
+                    File.Delete(newExePath);
+                }
+            }
+            catch { }
+            SendText(stream, 500, "Internal Server Error", "application/json; charset=utf-8", "{\\"ok\\":false,\\"error\\":\\"" + EscapeJson(ex.Message) + "\\"}");
         }
     }
 
