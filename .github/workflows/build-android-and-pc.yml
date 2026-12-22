@@ -30,7 +30,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Set up Java 21 (Temurin)
         uses: actions/setup-java@v4
@@ -41,13 +40,21 @@ jobs:
       - name: Set up Android SDK (API 35)
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platforms;android-35 build-tools;35.0.0 platform-tools'
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
 
       - name: Set up Gradle caching
         uses: gradle/actions/setup-gradle@v4
 
       - name: Install dependencies
-        run: npm ci || npm install --legacy-peer-deps
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --legacy-peer-deps
+          fi
 
       - name: Build web assets (Vite + PWA)
         run: npm run build:web
@@ -134,10 +141,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci || npm install --legacy-peer-deps
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --legacy-peer-deps
+          fi
 
       - name: Build web bundle & standalone MatchPulse.bat
         run: npm run build
