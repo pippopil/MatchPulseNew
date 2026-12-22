@@ -61,6 +61,24 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         setPhase('permission');
         return;
       }
+      if (res.signatureMismatch) {
+        const fpNote =
+          res.installedFingerprint && res.downloadedFingerprint
+            ? ` (установлен: ${res.installedFingerprint}, новый: ${res.downloadedFingerprint})`
+            : '';
+        setActionError(
+          `Подпись новой сборки не совпадает с установленным приложением${fpNote}. Android запрещает обновлять поверх при разных ключах. Один раз переустановите свежий APK — начиная со следующей версии ключ зафиксирован в CI и обновления будут ставиться поверх без удаления.`
+        );
+        setPhase('error');
+        return;
+      }
+      if (res.versionDowngrade) {
+        setActionError(
+          `Номер сборки нового APK (#${res.downloadedBuild ?? '?'}) меньше установленного (#${res.installedBuild ?? '?'}). Android запрещает откат версии поверх.`
+        );
+        setPhase('error');
+        return;
+      }
       setPhase('installing');
     } catch (err: any) {
       setActionError(err?.message || 'Ошибка загрузки обновления APK.');

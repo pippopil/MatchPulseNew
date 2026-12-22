@@ -55,6 +55,12 @@ interface MatchPulseUpdaterPluginInterface {
   downloadAndInstall(options: { url: string }): Promise<{
     started?: boolean;
     needsPermission?: boolean;
+    signatureMismatch?: boolean;
+    installedFingerprint?: string;
+    downloadedFingerprint?: string;
+    versionDowngrade?: boolean;
+    installedBuild?: number;
+    downloadedBuild?: number;
   }>;
   addListener(
     eventName: 'downloadProgress',
@@ -259,7 +265,16 @@ export async function checkForAppUpdate(localInfo?: LocalAppInfo): Promise<Updat
 export async function downloadAndInstallAndroidUpdate(
   url: string,
   onProgress: (event: DownloadProgressEvent) => void
-): Promise<{ started?: boolean; needsPermission?: boolean }> {
+): Promise<{
+  started?: boolean;
+  needsPermission?: boolean;
+  signatureMismatch?: boolean;
+  installedFingerprint?: string;
+  downloadedFingerprint?: string;
+  versionDowngrade?: boolean;
+  installedBuild?: number;
+  downloadedBuild?: number;
+}> {
   const handle = await MatchPulseUpdater.addListener('downloadProgress', onProgress);
   try {
     return await MatchPulseUpdater.downloadAndInstall({ url });

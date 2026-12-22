@@ -1,9 +1,12 @@
 package com.matchpulse.app;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -23,6 +26,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.List;
 
@@ -42,9 +46,7 @@ public class MatchPulseUpdaterPlugin extends Plugin {
             Context ctx = getContext();
             PackageManager pm = ctx.getPackageManager();
             PackageInfo info = pm.getPackageInfo(ctx.getPackageName(), 0);
-            long versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                    ? info.getLongVersionCode()
-                    : info.versionCode;
+            long versionCode = getVersionCode(info);
             boolean canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O
                     || pm.canRequestPackageInstalls();
 
@@ -192,6 +194,47 @@ public class MatchPulseUpdaterPlugin extends Plugin {
                 doneProgress.put("totalBytes", outFile.length());
                 notifyListeners("downloadProgress", doneProgress);
 
+                // Pre-flight compatibility check to avoid Android's opaque "App not installed" error
+                PackageManager pm = ctx.getPackageManager();
+                int sigFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                        ? PackageManager.GET_SIGNING_CERTIFICATES
+                        : PackageManager.GET_SIGNATURES;
+
+                PackageInfo installedInfo = pm.getPackageInfo(ctx.getPackageName(), sigFlags);
+                PackageInfo downloadedInfo = pm.getPackageArchiveInfo(outFile.getAbsolutePath(), sigFlags);
+
+                if (downloadedInfo == null) {
+                    throw new IllegalStateException("Не удалось прочитать пакет APK после загрузки.");
+                }
+
+                if (!ctx.getPackageName().equals(downloadedInfo.packageName)) {
+                    throw new IllegalStateException("ID пакета обновления не совпадает (" + downloadedInfo.packageName + ").");
+                }
+
+                long installedCode = getVersionCode(installedInfo);
+                long downloadedCode = getVersionCode(downloadedInfo);
+                if (downloadedCode < installedCode) {
+                    JSObject ret = new JSObject();
+                    ret.put("started", false);
+                    ret.put("versionDowngrade", true);
+                    ret.put("installedBuild", installedCode);
+                    ret.put("downloadedBuild", downloadedCode);
+                    call.resolve(ret);
+                    return;
+                }
+
+                String installedFp = getCertSha256(installedInfo);
+                String downloadedFp = getCertSha256(downloadedInfo);
+                if (installedFp != null && downloadedFp != null && !installedFp.equals(downloadedFp)) {
+                    JSObject ret = new JSObject();
+                    ret.put("started", false);
+                    ret.put("signatureMismatch", true);
+                    ret.put("installedFingerprint", installedFp);
+                    ret.put("downloadedFingerprint", downloadedFp);
+                    call.resolve(ret);
+                    return;
+                }
+
                 Uri apkUri = FileProvider.getUriForFile(
                         ctx,
                         ctx.getPackageName() + ".fileprovider",
@@ -199,8 +242,18 @@ public class MatchPulseUpdaterPlugin extends Plugin {
                 );
                 Intent installIntent = new Intent(Intent.ACTION_VIEW);
                 installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
-                installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(installIntent);
+                installIntent.addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                | Intent.FLAG_ACTIVITY_NEW_TASK
+                                | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                );
+
+                Activity activity = getActivity();
+                if (activity != null) {
+                    activity.startActivity(installIntent);
+                } else {
+                    ctx.startActivity(installIntent);
+                }
 
                 JSObject ret = new JSObject();
                 ret.put("started", true);
@@ -218,6 +271,42 @@ public class MatchPulseUpdaterPlugin extends Plugin {
                 }
             }
         }).start();
+    }
+
+    private long getVersionCode(PackageInfo info) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return info.getLongVersionCode();
+        }
+        return info.versionCode;
+    }
+
+    private String getCertSha256(PackageInfo info) {
+        try {
+            Signature[] sigs = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                SigningInfo signingInfo = info.signingInfo;
+                if (signingInfo != null) {
+                    sigs = signingInfo.hasMultipleSigners()
+                            ? signingInfo.getApkContentsSigners()
+                            : signingInfo.getSigningCertificateHistory();
+                }
+            } else {
+                sigs = info.signatures;
+            }
+            if (sigs == null || sigs.length == 0) {
+                return null;
+            }
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(sigs[0].toByteArray());
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < Math.min(8, digest.length); i++) {
+                if (i > 0) sb.append(':');
+                sb.append(String.format("%02X", digest[i]));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private boolean isAllowedUrl(String rawUrl) {

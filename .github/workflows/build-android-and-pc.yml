@@ -74,6 +74,14 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
+      - name: Restore stable debug keystore (enables in-place updates)
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: matchpulse-debug-keystore-v1
+          restore-keys: |
+            matchpulse-debug-keystore-
+
       - name: Build Debug APK (installable without keystore)
         working-directory: android
         env:
@@ -81,6 +89,17 @@ jobs:
           ANDROID_VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
           chmod +x ./gradlew
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            echo "Creating stable debug keystore for future in-place updates..."
+            keytool -genkeypair -v \
+              -keystore ~/.android/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=MatchPulse,C=US"
+          else
+            echo "Reusing cached debug keystore from previous CI run."
+          fi
           java -version
           echo "ANDROID_HOME=${ANDROID_HOME:-}"
           echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-}"
@@ -94,6 +113,10 @@ jobs:
             exit "$STATUS"
           fi
           cp app/build/outputs/apk/debug/app-debug.apk ../MatchPulse-android-debug.apk
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
+            echo "Debug APK signature:"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs ../MatchPulse-android-debug.apk | head -n 5 || true
+          fi
 
       - name: Check release signing secrets
         id: signing
