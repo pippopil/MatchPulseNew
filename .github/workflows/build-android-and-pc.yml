@@ -77,7 +77,18 @@ jobs:
           ANDROID_VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          java -version
+          echo "ANDROID_HOME=${ANDROID_HOME:-}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-}"
+          set +e
+          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-debug.log
+          STATUS=${PIPESTATUS[0]}
+          set -e
+          if [ "$STATUS" -ne 0 ]; then
+            ERR_SUMMARY=$(grep -E "FAILURE:|What went wrong:|^\* |Caused by:|ERROR:|AAPT:|> " /tmp/gradle-debug.log | head -n 15 | tr '\r\n' '  ' | cut -c1-1200)
+            echo "::error title=Gradle Debug APK Failed::${ERR_SUMMARY:-Gradle exited with code $STATUS}"
+            exit "$STATUS"
+          fi
           cp app/build/outputs/apk/debug/app-debug.apk ../MatchPulse-android-debug.apk
 
       - name: Check release signing secrets
@@ -104,8 +115,16 @@ jobs:
         run: |
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > release-keystore.jks
           export KEYSTORE_PATH="$(pwd)/release-keystore.jks"
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          set +e
+          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-release.log
+          STATUS=${PIPESTATUS[0]}
+          set -e
           rm -f release-keystore.jks
+          if [ "$STATUS" -ne 0 ]; then
+            ERR_SUMMARY=$(grep -E "FAILURE:|What went wrong:|^\* |Caused by:|ERROR:|AAPT:|> " /tmp/gradle-release.log | head -n 15 | tr '\r\n' '  ' | cut -c1-1200)
+            echo "::error title=Gradle Release APK Failed::${ERR_SUMMARY:-Gradle exited with code $STATUS}"
+            exit "$STATUS"
+          fi
           cp app/build/outputs/apk/release/app-release.apk ../MatchPulse-android-release.apk
 
       - name: Upload Android Debug APK
