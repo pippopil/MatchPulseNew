@@ -85,7 +85,7 @@ jobs:
           STATUS=${PIPESTATUS[0]}
           set -e
           if [ "$STATUS" -ne 0 ]; then
-            ERR_SUMMARY=$(grep -E "FAILURE:|What went wrong:|^\* |Caused by:|ERROR:|AAPT:|> " /tmp/gradle-debug.log | head -n 15 | tr '\r\n' '  ' | cut -c1-1200)
+            ERR_SUMMARY=$(grep -A 6 -E "^\* Where:|^\* What went wrong:|Caused by:" /tmp/gradle-debug.log | head -n 28 | tr '\r\n' ' ' | sed 's/%/%25/g' | cut -c1-1400)
             echo "::error title=Gradle Debug APK Failed::${ERR_SUMMARY:-Gradle exited with code $STATUS}"
             exit "$STATUS"
           fi
@@ -121,7 +121,7 @@ jobs:
           set -e
           rm -f release-keystore.jks
           if [ "$STATUS" -ne 0 ]; then
-            ERR_SUMMARY=$(grep -E "FAILURE:|What went wrong:|^\* |Caused by:|ERROR:|AAPT:|> " /tmp/gradle-release.log | head -n 15 | tr '\r\n' '  ' | cut -c1-1200)
+            ERR_SUMMARY=$(grep -A 6 -E "^\* Where:|^\* What went wrong:|Caused by:" /tmp/gradle-release.log | head -n 28 | tr '\r\n' ' ' | sed 's/%/%25/g' | cut -c1-1400)
             echo "::error title=Gradle Release APK Failed::${ERR_SUMMARY:-Gradle exited with code $STATUS}"
             exit "$STATUS"
           fi
