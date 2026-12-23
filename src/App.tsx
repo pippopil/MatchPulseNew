@@ -271,12 +271,15 @@ export default function App() {
         return false;
       }
 
-      // 1B. Live goal signal filter (brewing goal / 1st-half 0:0)
+      // 1B. Live goal signal filter (all strategies)
       if (filters.liveSignalFilter !== 'all') {
         if (match.status !== 'live') return false;
         const sig = evaluateLiveGoalSignal(match);
         if (filters.liveSignalFilter === 'brewing' && !sig.isGoalBrewing) return false;
         if (filters.liveSignalFilter === 'first_half_0_0' && !sig.isFirstHalf00GoalLikely) return false;
+        if (filters.liveSignalFilter === 'second_half_over05' && !sig.isSecondHalfOver05) return false;
+        if (filters.liveSignalFilter === 'team_itb' && !sig.isTeamItb) return false;
+        if (filters.liveSignalFilter === 'dry_under' && !sig.isDryUnder) return false;
         if (filters.liveSignalFilter === 'any_signal' && !sig.hasAnySignal) return false;
       }
 

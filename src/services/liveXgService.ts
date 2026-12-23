@@ -347,15 +347,23 @@ export function buildLiveXGAnalysis(match: MatchAnalysis): LiveXGAnalysis {
       away.expectedGoals = Number(Math.max(0, ls.awayXg!).toFixed(2));
       dataQuality = 'real';
     } else if (hasRealShots || hasRealSot) {
-      // Honest shot-based xG estimate derived from real shots/SoT (no PRNG)
+      // Honest shot-based xG estimate derived from real shots/SoT (realistic ~0.12 per SoT, 0.04 off-target)
       const hSot = home.shotsOnTarget;
       const aSot = away.shotsOnTarget;
       const hOff = Math.max(0, home.shotsTotal - hSot);
       const aOff = Math.max(0, away.shotsTotal - aSot);
-      home.expectedGoals = Number((hSot * 0.24 + hOff * 0.05).toFixed(2));
-      away.expectedGoals = Number((aSot * 0.24 + aOff * 0.05).toFixed(2));
+      home.expectedGoals = Number((hSot * 0.12 + hOff * 0.04).toFixed(2));
+      away.expectedGoals = Number((aSot * 0.12 + aOff * 0.04).toFixed(2));
       dataQuality = 'partial';
     }
+
+    // Never leak PRNG-synthesized big chances when evaluating real feed statistics
+    home.bigChancesCreated = 0;
+    home.bigChancesConverted = 0;
+    home.bigChancesMissed = 0;
+    away.bigChancesCreated = 0;
+    away.bigChancesConverted = 0;
+    away.bigChancesMissed = 0;
 
     home.performanceDelta = Number((home.actualGoals - home.expectedGoals).toFixed(2));
     away.performanceDelta = Number((away.actualGoals - away.expectedGoals).toFixed(2));

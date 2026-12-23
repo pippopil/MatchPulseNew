@@ -163,7 +163,12 @@ export interface OddsMovement {
   direction?: 'dropping' | 'rising' | 'stable';
 }
 
-export type TrackedSignalType = 'live_brewing' | 'first_half_0_0';
+export type TrackedSignalType =
+  | 'live_brewing'
+  | 'first_half_0_0'
+  | 'second_half_over05'
+  | 'team_itb'
+  | 'dry_under';
 export type SignalOutcomeStatus = 'pending' | 'hit' | 'miss' | 'expired';
 
 export interface SignalRecord {
@@ -173,6 +178,8 @@ export interface SignalRecord {
   homeTeam: string;
   awayTeam: string;
   signalType: TrackedSignalType;
+  targetSide?: 'home' | 'away';
+  targetTeam?: string;
   triggeredAt: number;
   minuteAtSignal: number;
   scoreHomeAtSignal: number;
@@ -183,6 +190,8 @@ export interface SignalRecord {
   hasRealStats: boolean;
   strictModePassed: boolean;
   over25Odd?: number;
+  estimatedOdd?: number;
+  roiResult?: number;
   status: SignalOutcomeStatus;
   resolvedAt?: number;
   resolvedMinute?: number;
@@ -197,6 +206,9 @@ export interface SignalBucketStat {
   hits: number;
   misses: number;
   hitRate: number;
+  avgOdd?: number;
+  roiPercent?: number;
+  profitUnits?: number;
 }
 
 export interface SignalBacktestStats {
@@ -207,13 +219,21 @@ export interface SignalBacktestStats {
   misses: number;
   expired: number;
   hitRate: number;
+  avgOdd: number;
+  roiPercent: number;
+  profitUnits: number;
   liveBrewing: SignalBucketStat;
   firstHalf00: SignalBucketStat;
+  secondHalfOver05: SignalBucketStat;
+  teamItb: SignalBucketStat;
+  dryUnder: SignalBucketStat;
   strictOnly: SignalBucketStat;
   realStatsOnly: SignalBucketStat;
   estimatedOnly: SignalBucketStat;
   byTournament: SignalBucketStat[];
   byMinuteRange: SignalBucketStat[];
+  blacklistedLeagues: string[];
+  whitelistedLeagues: string[];
   calibrationAdvice: string;
 }
 
@@ -392,7 +412,14 @@ export interface H2HDominanceAnalysis {
 export interface FilterState {
   sourceType: DataSourceType;
   status: 'all' | 'live' | 'upcoming' | 'finished';
-  liveSignalFilter: 'all' | 'brewing' | 'first_half_0_0' | 'any_signal';
+  liveSignalFilter:
+    | 'all'
+    | 'brewing'
+    | 'first_half_0_0'
+    | 'second_half_over05'
+    | 'team_itb'
+    | 'dry_under'
+    | 'any_signal';
   timeRange: 'all' | '1h' | '3h' | '6h' | 'today';
   liveMinuteMin: number;
   liveMinuteMax: number;

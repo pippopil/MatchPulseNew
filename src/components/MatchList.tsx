@@ -339,11 +339,35 @@ export const MatchList: React.FC<MatchListProps> = ({
                           >
                             <Timer className="w-3 h-3 shrink-0" />
                             <span className="truncate">
-                              1Т 0:0 · ост. {signal.remainingMinutesHT}м
+                              1Т 0:0 (20'+) · {signal.remainingMinutesHT}м
                             </span>
                             <span className="font-mono tabular-nums shrink-0">
                               {signal.firstHalf00RemainingProb}%
                             </span>
+                          </div>
+                        )}
+                        {signal.isSecondHalfOver05 && (
+                          <div
+                            className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 truncate"
+                            title={signal.secondHalfOver05Reason}
+                          >
+                            ТБ +0.5 · {signal.secondHalfOver05Prob}%
+                          </div>
+                        )}
+                        {signal.isTeamItb && (
+                          <div
+                            className="text-[11px] font-bold text-indigo-700 dark:text-indigo-400 truncate"
+                            title={signal.teamItbReason}
+                          >
+                            ИТБ {signal.teamItbShare}% · {signal.teamItbProb}%
+                          </div>
+                        )}
+                        {signal.isDryUnder && !signal.hasAnyGoalSignal && (
+                          <div
+                            className="text-[11px] font-bold text-sky-700 dark:text-sky-400 truncate"
+                            title={signal.dryUnderReason}
+                          >
+                            ТМ / Сухой · {signal.dryUnderProb}%
                           </div>
                         )}
                         <div className="text-[10px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400 truncate">

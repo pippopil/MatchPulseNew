@@ -1,6 +1,7 @@
 import { TelegramConfig, MatchAnalysis, H2HDominanceAnalysis } from '../types/football';
 import { fetchWithTimeout, isNativeCapacitor, nativeHttpPost } from '../utils/platform';
 import { evaluateLiveGoalSignal } from './liveGoalSignalService';
+import { isLeagueBlacklisted } from './leagueBlacklistService';
 
 const TELEGRAM_CONFIG_KEY = 'matchpulse_telegram_config';
 
@@ -350,23 +351,94 @@ export async function evaluateMatchForTelegramAlert(
   const isLive = match.status === 'live';
   const liveMinute = match.liveMinute || 0;
 
-  // 1. Алерт по опасной концовке матча (76-90+') с учётом стоп-факторов и конфлюенции
-  if (config.notifyOnLatePressure && isLive && liveMinute >= 76 && liveMinute <= 90) {
-    const liveSig = evaluateLiveGoalSignal(match);
-    // Отсекаем ложные тревоги при удалениях, разгроме, застое и слабом подтверждении
-    if (!liveSig.blockedByStopFactor && liveSig.confluenceCount >= 3) {
+  // Жёсткий гейт: не отправляем авто-алерты из чёрного списка лиг (кроме явного гола)
+  if (isLeagueBlacklisted(match.tournament)) return;
+
+  const liveSig = isLive ? evaluateLiveGoalSignal(match) : null;
+
+  // 1A. Стратегия: 1-й тайм 0:0 (строго после 20-й минуты для высокого коэффициента)
+  if (
+    isLive &&
+    liveSig &&
+    liveSig.isFirstHalf00GoalLikely &&
+    liveSig.hasRealStats &&
+    !liveSig.blockedByStopFactor &&
+    liveMinute >= 20
+  ) {
+    const alertKey = `${matchId}_1h_00_20plus`;
+    if (!sentAlerts.has(alertKey)) {
+      sentAlerts.add(alertKey);
+      const text = [
+        `⏱ <b>СИГНАЛ: Гол в 1-м тайме (0:0 · ${liveMinute}')</b>`,
+        `🏆 ${match.tournament}`,
+        `⚔️ <b>${match.homeTeam}</b> 0 : 0 <b>${match.awayTeam}</b>`,
+        `📈 Шанс гола до перерыва: <b>${liveSig.firstHalf00RemainingProb}%</b> (ост. ${liveSig.remainingMinutesHT} мин)`,
+        `📊 LIVE-стат: уд. <b>${liveSig.shotsTotal}</b> (ств. <b>${liveSig.shotsOnTarget}</b>), угл. <b>${liveSig.cornersTotal}</b>, xG <b>${liveSig.liveTotalXg.toFixed(2)}</b>`,
+        `✅ Подтверждений: <b>${liveSig.confluenceCount}/4</b>`,
+        `<i>MatchPulse · Вход после 20′ (повышенный кэф)</i>`
+      ].join('\n');
+      await sendTelegramMessage(config.botToken, config.chatId, text);
+    }
+  }
+
+  // 1B. Стратегия: ТБ +0.5 во 2-м тайме (55'–78', разница 0–1 гол, реальный темп)
+  if (isLive && liveSig && liveSig.isSecondHalfOver05 && liveSig.hasRealStats) {
+    const alertKey = `${matchId}_2h_over05`;
+    if (!sentAlerts.has(alertKey)) {
+      sentAlerts.add(alertKey);
+      const nextTotal = (match.homeScore ?? 0) + (match.awayScore ?? 0) + 0.5;
+      const text = [
+        `🔥 <b>СИГНАЛ: ТБ(${nextTotal.toFixed(1)}) до конца матча</b>`,
+        `🏆 ${match.tournament}`,
+        `⚔️ <b>${match.homeTeam}</b> ${match.homeScore ?? 0} : ${match.awayScore ?? 0} <b>${match.awayTeam}</b> (${liveMinute}')`,
+        `📈 Оценка прохода: <b>${liveSig.secondHalfOver05Prob}%</b> · xG-дефицит: <b>${liveSig.effectiveXgDeficit.toFixed(2)}</b>`,
+        liveSig.rollingWindow.hasHistory ? `📊 Динамика: ${liveSig.rollingWindow.summary}` : `📊 В створ: <b>${liveSig.shotsOnTarget}</b>`,
+        `<i>MatchPulse · Стратегия 55–78′ (LIVE-стат)</i>`
+      ].join('\n');
+      await sendTelegramMessage(config.botToken, config.chatId, text);
+    }
+  }
+
+  // 1C. Стратегия: ИТБ давящей команды (доминирование ≥ 65%)
+  if (
+    isLive &&
+    liveSig &&
+    liveSig.isTeamItb &&
+    liveSig.hasRealStats &&
+    !liveSig.blockedByStopFactor &&
+    liveSig.confluenceCount >= 3
+  ) {
+    const alertKey = `${matchId}_team_itb_${liveSig.teamItbSide}`;
+    if (!sentAlerts.has(alertKey)) {
+      sentAlerts.add(alertKey);
+      const text = [
+        `🎯 <b>СИГНАЛ: ИТБ ${liveSig.teamItbTeam}</b>`,
+        `🏆 ${match.tournament}`,
+        `⚔️ <b>${match.homeTeam}</b> ${match.homeScore ?? 0} : ${match.awayScore ?? 0} <b>${match.awayTeam}</b> (${liveMinute}')`,
+        `⚡ Доминирование: <b>${liveSig.teamItbShare}%</b> · Оценка гола команды: <b>${liveSig.teamItbProb}%</b>`,
+        liveSig.rollingWindow.hasHistory ? `📊 Динамика: ${liveSig.rollingWindow.summary}` : `📊 xG: <b>${liveSig.liveTotalXg.toFixed(2)}</b>`,
+        `<i>MatchPulse · Индивидуальный тотал (LIVE-стат)</i>`
+      ].join('\n');
+      await sendTelegramMessage(config.botToken, config.chatId, text);
+    }
+  }
+
+  // 1D. Алерт по опасной концовке матча (76-88') — строго LIVE-стат и конфлюенция >= 3
+  if (config.notifyOnLatePressure && isLive && liveMinute >= 76 && liveMinute <= 88 && liveSig) {
+    if (liveSig.hasRealStats && !liveSig.blockedByStopFactor && liveSig.confluenceCount >= 3) {
       const alertKey = `${matchId}_late_danger`;
       if (!sentAlerts.has(alertKey)) {
         sentAlerts.add(alertKey);
 
         const text = [
-          `🔥 <b>СИГНАЛ: Опасная концовка матча (76-90+')</b>`,
+          `🔥 <b>СИГНАЛ: Опасная концовка матча (${liveMinute}')</b>`,
           `🏆 ${match.tournament}`,
           `⚔️ <b>${match.homeTeam}</b> ${match.homeScore ?? 0} : ${match.awayScore ?? 0} <b>${match.awayTeam}</b>`,
-          `⏱ Минута: <b>${liveMinute}'</b>`,
-          `✅ Подтверждений: <b>${liveSig.confluenceCount}/4</b> (${liveSig.hasRealStats ? 'LIVE-стат' : 'Оценка'})`,
+          `✅ Подтверждений: <b>${liveSig.confluenceCount}/4</b> (LIVE-стат)`,
           `📈 Шанс гола в 15′: <b>${liveSig.next15MinGoalProb}%</b> · Риск концовки: <b>${match.intervals15.lateGoalRiskPercent}%</b>`,
-          liveSig.rollingWindow.hasHistory ? `📊 Динамика: ${liveSig.rollingWindow.summary}` : `🎯 Вероятность ТБ 2.5: <b>${match.metrics.predTotalOver25}%</b>`,
+          liveSig.rollingWindow.hasHistory
+            ? `📊 Динамика: ${liveSig.rollingWindow.summary}`
+            : `🎯 Вероятность ТБ 2.5: <b>${match.metrics.predTotalOver25}%</b>`,
           `<i>MatchPulse Live Alerts (Строгий фильтр)</i>`
         ].join('\n');
 

@@ -19,6 +19,8 @@ export interface RollingWindowDelta {
   deltaCorners: number;
   deltaDangerousAttacks: number;
   deltaXg: number;
+  recentXgRatePer15: number;
+  recentSotRatePer15: number;
   isStalled: boolean;
   isAccelerating: boolean;
   summary: string;
@@ -129,6 +131,8 @@ export function getRollingWindowDelta(
       deltaCorners: 0,
       deltaDangerousAttacks: 0,
       deltaXg: 0,
+      recentXgRatePer15: 0,
+      recentSotRatePer15: 0,
       isStalled: false,
       isAccelerating: false,
       summary: 'Сбор окна 10–15 мин…',
@@ -159,6 +163,8 @@ export function getRollingWindowDelta(
       deltaCorners: 0,
       deltaDangerousAttacks: 0,
       deltaXg: 0,
+      recentXgRatePer15: 0,
+      recentSotRatePer15: 0,
       isStalled: false,
       isAccelerating: false,
       summary: `Окно ${windowMinutes}′ (мало данных)`,
@@ -170,14 +176,20 @@ export function getRollingWindowDelta(
   const deltaCorners = Math.max(0, current.corners - baseline.corners);
   const deltaDangerousAttacks = Math.max(0, current.dangerousAttacks - baseline.dangerousAttacks);
   const deltaXg = Number(Math.max(0, current.xg - baseline.xg).toFixed(2));
+  const recentXgRatePer15 = Number(((deltaXg / windowMinutes) * 15).toFixed(2));
+  const recentSotRatePer15 = Number(((deltaShotsOnTarget / windowMinutes) * 15).toFixed(2));
 
-  // A match is considered "stalled" if 10+ minutes elapsed with zero new shots and <= 1 corner
-  const isStalled = windowMinutes >= 10 && deltaShots === 0 && deltaShotsOnTarget === 0 && deltaCorners <= 1;
+  // A match is considered "stalled" if 10+ minutes elapsed with zero new shots and <= 1 corner,
+  // OR 12+ minutes with zero shots on target, minimal xG (<0.08), and <= 1 corner
+  // (prevents a single random long-range miss from hiding a "dead" game).
+  const isStalled =
+    (windowMinutes >= 10 && deltaShots === 0 && deltaShotsOnTarget === 0 && deltaCorners <= 1) ||
+    (windowMinutes >= 12 && deltaShotsOnTarget === 0 && deltaCorners <= 1 && deltaXg < 0.08);
 
-  // Accelerating pressure in the recent window
+  // Accelerating pressure in the recent window (strictly requires real momentum)
   const isAccelerating =
     deltaShotsOnTarget >= 2 ||
-    deltaXg >= 0.35 ||
+    deltaXg >= 0.25 ||
     (deltaShots >= 3 && deltaCorners >= 2) ||
     deltaDangerousAttacks >= 10;
 
@@ -189,7 +201,7 @@ export function getRollingWindowDelta(
     parts.push('0 уд.');
   }
   if (deltaCorners > 0) parts.push(`угл. +${deltaCorners}`);
-  if (deltaXg >= 0.1) parts.push(`+${deltaXg.toFixed(2)} xG`);
+  if (deltaXg >= 0.08) parts.push(`+${deltaXg.toFixed(2)} xG`);
 
   return {
     hasHistory: true,
@@ -199,6 +211,8 @@ export function getRollingWindowDelta(
     deltaCorners,
     deltaDangerousAttacks,
     deltaXg,
+    recentXgRatePer15,
+    recentSotRatePer15,
     isStalled,
     isAccelerating,
     summary: parts.join(' '),

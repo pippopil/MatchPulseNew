@@ -300,7 +300,55 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           }`}
         >
           <Timer className="w-3 h-3" />
-          1Т 0:0 · Гол в 1-м тайме
+          1Т 0:0 (с 20')
+        </button>
+        <button
+          onClick={() =>
+            update(
+              filters.liveSignalFilter === 'second_half_over05'
+                ? { liveSignalFilter: 'all' }
+                : { status: 'live', liveSignalFilter: 'second_half_over05' }
+            )
+          }
+          className={`px-2.5 py-1 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 ${
+            filters.liveSignalFilter === 'second_half_over05'
+              ? 'bg-emerald-600 text-white font-semibold'
+              : 'bg-emerald-50 dark:bg-emerald-950/35 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900/60 hover:bg-emerald-100 dark:hover:bg-emerald-950/60'
+          }`}
+        >
+          ТБ +0.5 (55–78')
+        </button>
+        <button
+          onClick={() =>
+            update(
+              filters.liveSignalFilter === 'team_itb'
+                ? { liveSignalFilter: 'all' }
+                : { status: 'live', liveSignalFilter: 'team_itb' }
+            )
+          }
+          className={`px-2.5 py-1 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 ${
+            filters.liveSignalFilter === 'team_itb'
+              ? 'bg-indigo-600 text-white font-semibold'
+              : 'bg-indigo-50 dark:bg-indigo-950/35 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-900/60 hover:bg-indigo-100 dark:hover:bg-indigo-950/60'
+          }`}
+        >
+          ИТБ (давление ≥65%)
+        </button>
+        <button
+          onClick={() =>
+            update(
+              filters.liveSignalFilter === 'dry_under'
+                ? { liveSignalFilter: 'all' }
+                : { status: 'live', liveSignalFilter: 'dry_under' }
+            )
+          }
+          className={`px-2.5 py-1 rounded-md transition-colors whitespace-nowrap shrink-0 flex items-center gap-1 ${
+            filters.liveSignalFilter === 'dry_under'
+              ? 'bg-sky-600 text-white font-semibold'
+              : 'bg-sky-50 dark:bg-sky-950/35 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-900/60 hover:bg-sky-100 dark:hover:bg-sky-950/60'
+          }`}
+        >
+          ТМ / Сухой
         </button>
         <button
           onClick={() => update({ minOver25Percent: 70 })}

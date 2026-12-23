@@ -385,16 +385,63 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
           </div>
         )}
 
-        {/* Real-Time Live Goal Brewing / 1st-Half 0:0 Signal Strip */}
+        {/* Real-Time Live Strategies Signal Strip */}
         {liveGoalSignal.hasAnySignal && (
           <div
             className={`mt-4 p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-              liveGoalSignal.isGoalBrewing
+              liveGoalSignal.isDryUnder && !liveGoalSignal.hasAnyGoalSignal
+                ? 'bg-sky-50/80 dark:bg-sky-950/25 border-sky-300/80 dark:border-sky-800/70'
+                : liveGoalSignal.isGoalBrewing
                 ? 'bg-rose-50/80 dark:bg-rose-950/25 border-rose-300/80 dark:border-rose-800/70'
+                : liveGoalSignal.isSecondHalfOver05
+                ? 'bg-emerald-50/80 dark:bg-emerald-950/25 border-emerald-300/80 dark:border-emerald-800/70'
                 : 'bg-amber-50/80 dark:bg-amber-950/25 border-amber-300/80 dark:border-amber-800/70'
             }`}
           >
             <div className="space-y-1 min-w-0">
+              {liveGoalSignal.isFirstHalf00GoalLikely && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                  <Timer className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span className="font-bold text-neutral-900 dark:text-neutral-100">
+                    1-й тайм 0:0 (20'+ · {liveGoalSignal.liveMinute}') — гол до перерыва
+                  </span>
+                  <span className="text-neutral-400" aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums font-bold text-amber-700 dark:text-amber-300">
+                    {liveGoalSignal.firstHalf00RemainingProb}%
+                  </span>
+                  <span className="text-neutral-400" aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums text-neutral-600 dark:text-neutral-300">
+                    Ост. {liveGoalSignal.remainingMinutesHT} мин
+                  </span>
+                </div>
+              )}
+
+              {liveGoalSignal.isSecondHalfOver05 && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                  <TrendingUp className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="font-bold text-neutral-900 dark:text-neutral-100">
+                    ТБ {(match.homeScore ?? 0) + (match.awayScore ?? 0) + 0.5} до конца матча (55–78')
+                  </span>
+                  <span className="text-neutral-400" aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-300">
+                    {liveGoalSignal.secondHalfOver05Prob}%
+                  </span>
+                </div>
+              )}
+
+              {liveGoalSignal.isTeamItb && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                  <Crosshair className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span className="font-bold text-neutral-900 dark:text-neutral-100">
+                    ИТБ {liveGoalSignal.teamItbTeam} (доминир. {liveGoalSignal.teamItbShare}%)
+                  </span>
+                  <span className="text-neutral-400" aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums font-bold text-indigo-700 dark:text-indigo-300">
+                    {liveGoalSignal.teamItbProb}%
+                  </span>
+                </div>
+              )}
+
               {liveGoalSignal.isGoalBrewing && (
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                   <Flame className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
@@ -414,25 +461,23 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
                 </div>
               )}
 
-              {liveGoalSignal.isFirstHalf00GoalLikely && (
+              {liveGoalSignal.isDryUnder && (
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                  <Timer className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <ShieldCheck className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
                   <span className="font-bold text-neutral-900 dark:text-neutral-100">
-                    1-й тайм 0:0 ({liveGoalSignal.liveMinute}') — ожидается гол до перерыва
+                    ТМ / сухая игра (мало моментов)
                   </span>
                   <span className="text-neutral-400" aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums font-bold text-amber-700 dark:text-amber-300">
-                    Вероятность: {liveGoalSignal.firstHalf00RemainingProb}%
-                  </span>
-                  <span className="text-neutral-400" aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums text-neutral-600 dark:text-neutral-300">
-                    Осталось {liveGoalSignal.remainingMinutesHT} мин
+                  <span className="font-mono tabular-nums font-bold text-sky-700 dark:text-sky-300">
+                    {liveGoalSignal.dryUnderProb}%
                   </span>
                 </div>
               )}
 
               <div className="text-[11px] font-mono tabular-nums text-neutral-600 dark:text-neutral-400">
-                {liveGoalSignal.brewingReason}
+                {liveGoalSignal.isDryUnder && !liveGoalSignal.hasAnyGoalSignal
+                  ? liveGoalSignal.dryUnderReason
+                  : liveGoalSignal.brewingReason}
               </div>
             </div>
 
@@ -446,7 +491,7 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
                   Анализ 1-го тайма
                 </button>
               )}
-              {liveGoalSignal.isGoalBrewing && (
+              {(liveGoalSignal.isGoalBrewing || liveGoalSignal.isSecondHalfOver05 || liveGoalSignal.isTeamItb) && (
                 <button
                   type="button"
                   onClick={() => setActiveTab('xg')}
