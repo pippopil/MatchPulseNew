@@ -43,6 +43,7 @@ export interface H2HSummary {
   bttsPercent: number; // Обе забьют %
   over25Percent: number; // Тотал больше 2.5 %
   matches: H2HMatch[];
+  isReal?: boolean;
 }
 
 export interface TeamRecentMatch {
@@ -86,6 +87,7 @@ export interface TeamFormStats {
     avgConceded: number;
   };
   matches: TeamRecentMatch[];
+  isReal?: boolean;
 }
 
 export interface MatchLiveEvent {
@@ -296,6 +298,19 @@ export interface MatchAnalysis {
     totalUnder25: number;
   };
   bookmakerOdds?: BookmakerOddsQuote[];
+  isRealForm?: boolean;
+  isRealH2H?: boolean;
+  isRealOdds?: boolean;
+  isRealEvents?: boolean;
+  statsSource?: string;
+  statsLoading?: boolean;
+  externalIds?: {
+    flashscoreId?: string;
+    espnEventId?: string;
+    espnHomeTeamId?: string;
+    espnAwayTeamId?: string;
+    livescoreId?: string;
+  };
 }
 
 export interface BookmakerOddsQuote {

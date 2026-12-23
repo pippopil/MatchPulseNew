@@ -5,7 +5,18 @@ def parsedVersionCode = (envVersionCode != null && envVersionCode.trim().isInteg
 def envVersionName = System.getenv("ANDROID_VERSION_NAME")
 def parsedVersionName = (envVersionName != null && !envVersionName.trim().isEmpty()) ? envVersionName.trim() : "1.0.0"
 def envKeystorePath = System.getenv("KEYSTORE_PATH")
-def hasKeystore = envKeystorePath != null && !envKeystorePath.trim().isEmpty()
+def hasKeystore = envKeystorePath != null && !envKeystorePath.trim().isEmpty() && file(envKeystorePath.trim()).exists()
+
+def envDebugKeystorePath = System.getenv("DEBUG_KEYSTORE_PATH")
+def hasDebugKeystore = false
+if (envDebugKeystorePath != null && !envDebugKeystorePath.trim().isEmpty()) {
+    def debugKsFile = file(envDebugKeystorePath.trim())
+    if (!debugKsFile.exists()) {
+        throw new GradleException("DEBUG_KEYSTORE_PATH is set but file does not exist: " + debugKsFile.absolutePath)
+    }
+    hasDebugKeystore = true
+    logger.lifecycle("MatchPulse: signing debug APK with stable keystore -> " + debugKsFile.absolutePath)
+}
 
 android {
     namespace "com.matchpulse.app"
@@ -23,17 +34,32 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    if (hasKeystore) {
+    if (hasKeystore || hasDebugKeystore) {
         signingConfigs {
-            release {
-                storeFile file(envKeystorePath.trim())
-                storePassword(System.getenv("KEYSTORE_PASSWORD") ?: "")
-                keyAlias(System.getenv("KEY_ALIAS") ?: "")
-                keyPassword(System.getenv("KEY_PASSWORD") ?: "")
+            if (hasDebugKeystore) {
+                stableDebug {
+                    storeFile file(envDebugKeystorePath.trim())
+                    storePassword(System.getenv("DEBUG_KEYSTORE_PASSWORD") ?: "android")
+                    keyAlias(System.getenv("DEBUG_KEY_ALIAS") ?: "androiddebugkey")
+                    keyPassword(System.getenv("DEBUG_KEY_PASSWORD") ?: "android")
+                }
+            }
+            if (hasKeystore) {
+                release {
+                    storeFile file(envKeystorePath.trim())
+                    storePassword(System.getenv("KEYSTORE_PASSWORD") ?: "")
+                    keyAlias(System.getenv("KEY_ALIAS") ?: "")
+                    keyPassword(System.getenv("KEY_PASSWORD") ?: "")
+                }
             }
         }
     }
     buildTypes {
+        debug {
+            if (hasDebugKeystore) {
+                signingConfig signingConfigs.stableDebug
+            }
+        }
         release {
             if (hasKeystore) {
                 signingConfig signingConfigs.release

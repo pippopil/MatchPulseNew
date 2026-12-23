@@ -229,25 +229,23 @@ function buildTeamFormProfile(
   teamName: string,
   stats: MatchAnalysis['homeTeamStats']
 ): TeamFormDrawProfile {
-  const form: ('W' | 'D' | 'L')[] = (
-    stats?.form && stats.form.length > 0 ? stats.form : (['W', 'D', 'L', 'D', 'W'] as const)
-  ).slice(0, 5);
+  const form: ('W' | 'D' | 'L')[] = (stats?.form || []).slice(-5);
   const recentMatches = stats?.matches || [];
-  const sampleCount = recentMatches.length >= 5 ? recentMatches.length : Math.max(stats?.matchesPlayed || 10, form.length);
+  const sampleCount = recentMatches.length > 0 ? recentMatches.length : (stats?.matchesPlayed || form.length);
 
   const formDraws = form.filter((r) => r === 'D').length;
   const seasonDraws = stats?.draws ?? formDraws;
-  const matchesPlayed = Math.max(1, stats?.matchesPlayed || 10);
+  const matchesPlayed = stats?.matchesPlayed || 0;
 
-  // Blend last-5 form draw rate (65%) with broader season sample (35%)
-  const formDrawRate = (formDraws / Math.max(1, form.length)) * 100;
-  const seasonDrawRate = (seasonDraws / matchesPlayed) * 100;
+  // Blend last-5 form draw rate (65%) with broader season sample (35%), or use neutral 26% if no data
+  const formDrawRate = form.length > 0 ? (formDraws / form.length) * 100 : 26;
+  const seasonDrawRate = matchesPlayed > 0 ? (seasonDraws / matchesPlayed) * 100 : formDrawRate;
   const drawRatePercent = clamp(Math.round(formDrawRate * 0.65 + seasonDrawRate * 0.35), 5, 75);
 
   const formPoints = form.reduce((sum, r) => sum + (r === 'W' ? 3 : r === 'D' ? 1 : 0), 0);
-  const pointsPerGame = Number((formPoints / Math.max(1, form.length)).toFixed(2));
-  const avgGoalsScored = Number((stats?.avgGoalsScored ?? 1.35).toFixed(2));
-  const avgGoalsConceded = Number((stats?.avgGoalsConceded ?? 1.15).toFixed(2));
+  const pointsPerGame = form.length > 0 ? Number((formPoints / form.length).toFixed(2)) : 0;
+  const avgGoalsScored = Number((stats?.avgGoalsScored ?? 0).toFixed(2));
+  const avgGoalsConceded = Number((stats?.avgGoalsConceded ?? 0).toFixed(2));
   const goalDiffPerGame = Number((avgGoalsScored - avgGoalsConceded).toFixed(2));
 
   return {

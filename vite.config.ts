@@ -6,6 +6,7 @@ import {defineConfig} from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 import { parseLiveAndUpcomingFootballMatches } from './src/server/realFootballParser';
+import { enrichSingleMatch } from './src/server/realMatchEnricher';
 
 export default defineConfig(() => {
   const appVersion = (process.env.VITE_APP_VERSION || '1.0.0').replace(/^v/, '');
@@ -117,6 +118,37 @@ export default defineConfig(() => {
               res.statusCode = 500;
               res.end(JSON.stringify({ error: err?.message || 'Parser error' }));
             }
+          });
+
+          server.middlewares.use('/api/match-details', async (req, res) => {
+            if (req.method !== 'POST') {
+              res.statusCode = 405;
+              res.end('Method Not Allowed');
+              return;
+            }
+            let body = '';
+            req.on('data', (chunk) => {
+              if (body.length < 512 * 1024) body += chunk;
+            });
+            req.on('end', async () => {
+              try {
+                const parsed = JSON.parse(body || '{}');
+                if (!parsed || typeof parsed.id !== 'string' || typeof parsed.homeTeam !== 'string' || typeof parsed.awayTeam !== 'string') {
+                  res.statusCode = 400;
+                  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                  res.end(JSON.stringify({ error: 'Invalid match payload' }));
+                  return;
+                }
+                const enriched = await enrichSingleMatch(parsed);
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+                res.end(JSON.stringify(enriched));
+              } catch (err: any) {
+                res.statusCode = 500;
+                res.setHeader('Content-Type', 'application/json; charset=utf-8');
+                res.end(JSON.stringify({ error: err?.message || 'Enricher error' }));
+              }
+            });
           });
 
           server.middlewares.use('/api/telegram/send', async (req, res) => {

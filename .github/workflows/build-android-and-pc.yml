@@ -74,50 +74,6 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
-      - name: Restore stable debug keystore (enables in-place updates)
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: matchpulse-debug-keystore-v1
-          restore-keys: |
-            matchpulse-debug-keystore-
-
-      - name: Build Debug APK (installable without keystore)
-        working-directory: android
-        env:
-          ANDROID_VERSION_CODE: ${{ steps.version.outputs.version_code }}
-          ANDROID_VERSION_NAME: ${{ steps.version.outputs.version_name }}
-        run: |
-          chmod +x ./gradlew
-          mkdir -p ~/.android
-          if [ ! -f ~/.android/debug.keystore ]; then
-            echo "Creating stable debug keystore for future in-place updates..."
-            keytool -genkeypair -v \
-              -keystore ~/.android/debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -dname "CN=Android Debug,O=MatchPulse,C=US"
-          else
-            echo "Reusing cached debug keystore from previous CI run."
-          fi
-          java -version
-          echo "ANDROID_HOME=${ANDROID_HOME:-}"
-          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-}"
-          set +e
-          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-debug.log
-          STATUS=${PIPESTATUS[0]}
-          set -e
-          if [ "$STATUS" -ne 0 ]; then
-            ERR_SUMMARY=$(grep -A 6 -E "^\* Where:|^\* What went wrong:|Caused by:" /tmp/gradle-debug.log | head -n 28 | tr '\r\n' ' ' | sed 's/%/%25/g' | cut -c1-1400)
-            echo "::error title=Gradle Debug APK Failed::${ERR_SUMMARY:-Gradle exited with code $STATUS}"
-            exit "$STATUS"
-          fi
-          cp app/build/outputs/apk/debug/app-debug.apk ../MatchPulse-android-debug.apk
-          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
-            echo "Debug APK signature:"
-            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs ../MatchPulse-android-debug.apk | head -n 5 || true
-          fi
-
       - name: Check release signing secrets
         id: signing
         env:
@@ -129,24 +85,119 @@ jobs:
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Restore stable debug keystore (enables in-place updates)
+        if: steps.signing.outputs.enabled != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.signing/matchpulse-debug.keystore
+          key: matchpulse-debug-keystore-v2
+
+      - name: Prepare stable signing keystore
+        id: prepare-ks
+        env:
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          SIGN_DIR="${{ github.workspace }}/.signing"
+          mkdir -p "$SIGN_DIR" "${{ github.workspace }}/.android-user"
+          if [ "$SIGNING_ENABLED" = "true" ]; then
+            KS_FILE="$SIGN_DIR/matchpulse-release.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS_FILE"
+            echo "ks_path=$KS_FILE" >> "$GITHUB_OUTPUT"
+            echo "ks_mode=release-secret" >> "$GITHUB_OUTPUT"
+            echo "Using permanent ANDROID_KEYSTORE_BASE64 secret for APK signing."
+          else
+            KS_FILE="$SIGN_DIR/matchpulse-debug.keystore"
+            if [ ! -f "$KS_FILE" ]; then
+              echo "Creating stable MatchPulse debug keystore at $KS_FILE ..."
+              keytool -genkeypair -v \
+                -storetype PKCS12 \
+                -keystore "$KS_FILE" \
+                -storepass android -alias androiddebugkey -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=MatchPulse,C=US"
+            else
+              echo "Reusing cached MatchPulse debug keystore: $KS_FILE"
+            fi
+            echo "ks_path=$KS_FILE" >> "$GITHUB_OUTPUT"
+            echo "ks_mode=stable-debug" >> "$GITHUB_OUTPUT"
+            keytool -list -v -keystore "$KS_FILE" -storepass android -alias androiddebugkey | grep -E "Owner:|SHA256:" || true
+          fi
+
+      - name: Build Debug APK (signed with stable keystore)
+        working-directory: android
+        env:
+          ANDROID_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          ANDROID_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          ANDROID_USER_HOME: ${{ github.workspace }}/.android-user
+          DEBUG_KEYSTORE_PATH: ${{ steps.prepare-ks.outputs.ks_path }}
+          DEBUG_KEYSTORE_PASSWORD: ${{ steps.signing.outputs.enabled == 'true' && secrets.ANDROID_KEYSTORE_PASSWORD || 'android' }}
+          DEBUG_KEY_ALIAS: ${{ steps.signing.outputs.enabled == 'true' && secrets.ANDROID_KEY_ALIAS || 'androiddebugkey' }}
+          DEBUG_KEY_PASSWORD: ${{ steps.signing.outputs.enabled == 'true' && secrets.ANDROID_KEY_PASSWORD || 'android' }}
+        run: |
+          chmod +x ./gradlew
+          java -version
+          echo "ANDROID_HOME=${ANDROID_HOME:-}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-}"
+          echo "DEBUG_KEYSTORE_PATH=${DEBUG_KEYSTORE_PATH}"
+          set +e
+          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-debug.log
+          STATUS=${PIPESTATUS[0]}
+          set -e
+          if [ "$STATUS" -ne 0 ]; then
+            ERR_SUMMARY=$(grep -A 6 -E "^\* Where:|^\* What went wrong:|Caused by:" /tmp/gradle-debug.log | head -n 28 | tr '\r\n' ' ' | sed 's/%/%25/g' | cut -c1-1400)
+            echo "::error title=Gradle Debug APK Failed::${ERR_SUMMARY:-Gradle exited with code $STATUS}"
+            exit "$STATUS"
+          fi
+          cp app/build/outputs/apk/debug/app-debug.apk ../MatchPulse-android-debug.apk
+
+      - name: Verify APK signing certificate (block random keys)
+        id: verify-cert
+        env:
+          KS_MODE: ${{ steps.prepare-ks.outputs.ks_mode }}
+        run: |
+          APKSIGNER="${ANDROID_HOME:-}/build-tools/35.0.0/apksigner"
+          if [ ! -x "$APKSIGNER" ] && [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/build-tools" ]; then
+            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error title=apksigner missing::Cannot verify APK certificate stability."
+            exit 1
+          fi
+          CERT_OUT=$("$APKSIGNER" verify --print-certs MatchPulse-android-debug.apk)
+          echo "$CERT_OUT"
+          CERT_DN=$(echo "$CERT_OUT" | grep -m1 "certificate DN:" | sed 's/.*certificate DN: //' || true)
+          CERT_SHA256=$(echo "$CERT_OUT" | grep -m1 "certificate SHA-256 digest:" | sed 's/.*SHA-256 digest: //' || true)
+          if [ -z "$CERT_SHA256" ]; then
+            echo "::error title=Missing APK signature::Failed to extract SHA-256 certificate digest."
+            exit 1
+          fi
+          if [ "$KS_MODE" = "stable-debug" ] && ! echo "$CERT_DN" | grep -q "O=MatchPulse"; then
+            echo "::error title=Random Debug Certificate Detected::APK was signed with '${CERT_DN}' (SHA-256: ${CERT_SHA256}) instead of the stable O=MatchPulse keystore. Blocking release to prevent broken in-place updates."
+            exit 1
+          fi
+          printf '%s\n' "$CERT_SHA256" > apk-cert-sha256.txt
+          printf '%s\n' "$CERT_DN" > apk-cert-dn.txt
+          echo "Verified stable APK certificate: DN='${CERT_DN}' SHA-256=${CERT_SHA256}"
+
       - name: Build signed Release APK (if secrets configured)
         if: steps.signing.outputs.enabled == 'true'
         working-directory: android
         env:
           ANDROID_VERSION_CODE: ${{ steps.version.outputs.version_code }}
           ANDROID_VERSION_NAME: ${{ steps.version.outputs.version_name }}
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PATH: ${{ steps.prepare-ks.outputs.ks_path }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > release-keystore.jks
-          export KEYSTORE_PATH="$(pwd)/release-keystore.jks"
           set +e
           ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee /tmp/gradle-release.log
           STATUS=${PIPESTATUS[0]}
           set -e
-          rm -f release-keystore.jks
           if [ "$STATUS" -ne 0 ]; then
             ERR_SUMMARY=$(grep -A 6 -E "^\* Where:|^\* What went wrong:|Caused by:" /tmp/gradle-release.log | head -n 28 | tr '\r\n' ' ' | sed 's/%/%25/g' | cut -c1-1400)
             echo "::error title=Gradle Release APK Failed::${ERR_SUMMARY:-Gradle exited with code $STATUS}"
@@ -154,11 +205,18 @@ jobs:
           fi
           cp app/build/outputs/apk/release/app-release.apk ../MatchPulse-android-release.apk
 
+      - name: Clean up decoded release keystore secret
+        if: always() && steps.signing.outputs.enabled == 'true'
+        run: rm -f "${{ github.workspace }}/.signing/matchpulse-release.jks"
+
       - name: Upload Android Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: MatchPulse-android-debug-apk
-          path: MatchPulse-android-debug.apk
+          path: |
+            MatchPulse-android-debug.apk
+            apk-cert-sha256.txt
+            apk-cert-dn.txt
           if-no-files-found: error
           retention-days: 30
 
@@ -329,15 +387,26 @@ jobs:
             RAW_VER="1.0.${GITHUB_RUN_NUMBER}"
             TAG_NAME="v${RAW_VER}"
           fi
+          CERT_SHA256="unknown"
+          if [ -f release-artifacts/apk-cert-sha256.txt ]; then
+            CERT_SHA256=$(tr -d '\r\n' < release-artifacts/apk-cert-sha256.txt)
+          fi
+          CERT_DN=""
+          if [ -f release-artifacts/apk-cert-dn.txt ]; then
+            CERT_DN=$(tr -d '\r\n' < release-artifacts/apk-cert-dn.txt)
+          fi
           echo "version=${RAW_VER}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
           echo "build=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "cert_dn=${CERT_DN}" >> "$GITHUB_OUTPUT"
           cat > release-artifacts/version.json <<EOF
           {
             "version": "${RAW_VER}",
             "build": ${GITHUB_RUN_NUMBER},
             "tag": "${TAG_NAME}",
             "repo": "${GITHUB_REPOSITORY}",
+            "apkCertSha256": "${CERT_SHA256}",
             "publishedAt": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
           }
           EOF
@@ -351,6 +420,7 @@ jobs:
             Автоматический релиз MatchPulse **v${{ steps.rel.outputs.version }}** (сборка `#${{ steps.rel.outputs.build }}`, ветка `${{ github.ref_name }}`, коммит `${{ github.sha }}`).
 
             - `MatchPulse-android-release.apk` / `MatchPulse-android-debug.apk` — APK для Android (обновляется прямо из приложения поверх установленной версии).
+              - Подпись APK (`SHA-256`): `${{ steps.rel.outputs.cert_sha256 }}` (`${{ steps.rel.outputs.cert_dn }}`)
             - `MatchPulse.exe` — автономный исполняемый файл для Windows (поддерживает самообновление из приложения без переустановки).
             - `MatchPulse.bat` — альтернативный скрипт-лаунчер для Windows.
             - `version.json` — манифест версии для проверки обновлений.

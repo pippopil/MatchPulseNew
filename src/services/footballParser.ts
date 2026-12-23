@@ -1,5 +1,6 @@
 import { MatchAnalysis, GoalInterval, H2HSummary, TeamFormStats, MatchStatus, DataSourceType } from '../types/football';
 import { parseLiveAndUpcomingFootballMatches } from '../server/realFootballParser';
+import { enrichSingleMatch } from '../server/realMatchEnricher';
 import { buildContextAwareIntervals } from './goalTimingService';
 import { isNativeCapacitor, loadCachedMatches, saveCachedMatches } from '../utils/platform';
 
@@ -772,80 +773,53 @@ export async function fetchMatchesFromParser(source: DataSourceType = 'flashscor
 }
 
 /**
- * Симулятор продвижения событий в реальном времени при активном мониторинге
+ * Загрузка актуальной реальной формы, последних матчей, H2H, live-статистики и событий для конкретного матча
+ */
+export async function enrichMatchDetails(match: MatchAnalysis): Promise<MatchAnalysis> {
+  const isNative = isNativeCapacitor();
+
+  if (!isNative) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 9000);
+      try {
+        const res = await fetch('/api/match-details', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify(match),
+          signal: controller.signal
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.id === match.id) {
+            return data as MatchAnalysis;
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+      // Fallback to returning original match without fabricating stats
+    }
+    return match;
+  }
+
+  try {
+    return await enrichSingleMatch(match);
+  } catch {
+    return match;
+  }
+}
+
+/**
+ * Безопасное обновление состояния матчей без симуляции фейковых голов
  */
 export function advanceLiveMatches(matches: MatchAnalysis[]): {
   updatedMatches: MatchAnalysis[];
   newGoalEvent?: { match: MatchAnalysis; event: any };
 } {
-  let newGoalEvent: { match: MatchAnalysis; event: any } | undefined;
-
-  const updatedMatches = matches.map(match => {
-    if (match.status !== 'live') return match;
-
-    const currentMinute = (match.liveMinute ?? 1) + 1;
-
-    // Автоматическое завершение матча при достижении финального свистка (95 мин)
-    if (currentMinute >= 95) {
-      return {
-        ...match,
-        status: 'finished' as const,
-        liveMinute: undefined,
-        livePeriod: 'Матч завершен',
-        displayTime: 'Завершен'
-      };
-    }
-
-    let period = match.livePeriod;
-    if (currentMinute > 45 && currentMinute <= 46 && period === '1-й тайм') {
-      period = 'Перерыв';
-    } else if (currentMinute > 46 && period === 'Перерыв') {
-      period = '2-й тайм';
-    } else if (currentMinute > 90) {
-      period = '90+\'';
-    }
-
-    const shouldScore = Math.random() < 0.035;
-    let homeScore = match.homeScore ?? 0;
-    let awayScore = match.awayScore ?? 0;
-    const events = [...(match.liveEvents || [])];
-
-    if (shouldScore && currentMinute < 95) {
-      const isHome = Math.random() > 0.45;
-      if (isHome) {
-        homeScore += 1;
-      } else {
-        awayScore += 1;
-      }
-
-      const teamName = isHome ? match.homeTeam : match.awayTeam;
-      const goalEv = {
-        id: `ev-${Date.now()}`,
-        minute: currentMinute,
-        type: 'goal' as const,
-        team: isHome ? ('home' as const) : ('away' as const),
-        player: isHome ? `${teamName} Форвард` : `${teamName} Нападающий`,
-        description: `Гол на ${currentMinute}-й минуте!`
-      };
-      events.push(goalEv);
-
-      newGoalEvent = {
-        match: { ...match, homeScore, awayScore, liveMinute: currentMinute },
-        event: goalEv
-      };
-    }
-
-    return {
-      ...match,
-      liveMinute: currentMinute,
-      livePeriod: period,
-      homeScore,
-      awayScore,
-      liveEvents: events
-    };
-  });
-
-  return { updatedMatches, newGoalEvent };
+  // Реальные счета и события обновляются только из живых источников данных
+  return { updatedMatches: matches, newGoalEvent: undefined };
 }
 
 /**

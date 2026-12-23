@@ -28,51 +28,38 @@ export const RecentGoalsComparisonCard: React.FC<RecentGoalsComparisonCardProps>
   const { homeTeam, awayTeam, homeTeamStats, awayTeamStats } = match;
 
   const stats = useMemo(() => {
-    // Берем ровно последние 5 матчей каждой команды
     const homeRecent5 = (homeTeamStats?.matches || []).slice(0, 5);
     const awayRecent5 = (awayTeamStats?.matches || []).slice(0, 5);
+    const hasData = homeRecent5.length > 0 || awayRecent5.length > 0;
 
-    // Если в массиве меньше 5, используем агрегатные показатели команды для калибровки
-    const fallbackHomeScored = homeTeamStats?.avgGoalsScored || 1.8;
-    const fallbackAwayScored = awayTeamStats?.avgGoalsScored || 1.4;
-    const fallbackHomeConceded = homeTeamStats?.avgGoalsConceded || 1.1;
-    const fallbackAwayConceded = awayTeamStats?.avgGoalsConceded || 1.3;
+    const homeMatchesCount = homeRecent5.length;
+    const awayMatchesCount = awayRecent5.length;
 
-    const homeGoalsSum = homeRecent5.length > 0 
-      ? homeRecent5.reduce((sum, m) => sum + m.goalsScored, 0)
-      : fallbackHomeScored * 5;
-    const homeConcededSum = homeRecent5.length > 0
-      ? homeRecent5.reduce((sum, m) => sum + m.goalsConceded, 0)
-      : fallbackHomeConceded * 5;
+    const homeGoalsSum = homeRecent5.reduce((sum, m) => sum + m.goalsScored, 0);
+    const homeConcededSum = homeRecent5.reduce((sum, m) => sum + m.goalsConceded, 0);
+    const awayGoalsSum = awayRecent5.reduce((sum, m) => sum + m.goalsScored, 0);
+    const awayConcededSum = awayRecent5.reduce((sum, m) => sum + m.goalsConceded, 0);
 
-    const awayGoalsSum = awayRecent5.length > 0 
-      ? awayRecent5.reduce((sum, m) => sum + m.goalsScored, 0)
-      : fallbackAwayScored * 5;
-    const awayConcededSum = awayRecent5.length > 0
-      ? awayRecent5.reduce((sum, m) => sum + m.goalsConceded, 0)
-      : fallbackAwayConceded * 5;
-
-    const homeMatchesCount = Math.max(1, homeRecent5.length || 5);
-    const awayMatchesCount = Math.max(1, awayRecent5.length || 5);
-
-    const homeAvgScored = parseFloat((homeGoalsSum / homeMatchesCount).toFixed(2));
-    const homeAvgConceded = parseFloat((homeConcededSum / homeMatchesCount).toFixed(2));
+    const homeAvgScored = homeMatchesCount > 0 ? parseFloat((homeGoalsSum / homeMatchesCount).toFixed(2)) : 0;
+    const homeAvgConceded = homeMatchesCount > 0 ? parseFloat((homeConcededSum / homeMatchesCount).toFixed(2)) : 0;
     const homeAvgMatchTotal = parseFloat((homeAvgScored + homeAvgConceded).toFixed(2));
 
-    const awayAvgScored = parseFloat((awayGoalsSum / awayMatchesCount).toFixed(2));
-    const awayAvgConceded = parseFloat((awayConcededSum / awayMatchesCount).toFixed(2));
+    const awayAvgScored = awayMatchesCount > 0 ? parseFloat((awayGoalsSum / awayMatchesCount).toFixed(2)) : 0;
+    const awayAvgConceded = awayMatchesCount > 0 ? parseFloat((awayConcededSum / awayMatchesCount).toFixed(2)) : 0;
     const awayAvgMatchTotal = parseFloat((awayAvgScored + awayAvgConceded).toFixed(2));
 
-    // Число матчей с ТБ 2.5 (3+ гола)
-    const homeOver25Count = homeRecent5.filter(m => m.totalGoals >= 3).length || (homeAvgMatchTotal >= 2.6 ? 3 : 2);
-    const awayOver25Count = awayRecent5.filter(m => m.totalGoals >= 3).length || (awayAvgMatchTotal >= 2.6 ? 3 : 2);
+    const homeOver25Count = homeRecent5.filter(m => m.totalGoals >= 3).length;
+    const awayOver25Count = awayRecent5.filter(m => m.totalGoals >= 3).length;
 
-    const homeOver25Percent = Math.round((homeOver25Count / homeMatchesCount) * 100);
-    const awayOver25Percent = Math.round((awayOver25Count / awayMatchesCount) * 100);
+    const homeOver25Percent = homeMatchesCount > 0 ? Math.round((homeOver25Count / homeMatchesCount) * 100) : 0;
+    const awayOver25Percent = awayMatchesCount > 0 ? Math.round((awayOver25Count / awayMatchesCount) * 100) : 0;
 
     const scoredDifference = parseFloat((homeAvgScored - awayAvgScored).toFixed(2));
 
     return {
+      hasData,
+      homeMatchesCount,
+      awayMatchesCount,
       homeRecent5,
       awayRecent5,
       homeAvgScored,
@@ -88,6 +75,22 @@ export const RecentGoalsComparisonCard: React.FC<RecentGoalsComparisonCardProps>
       scoredDifference
     };
   }, [homeTeamStats, awayTeamStats]);
+
+  if (!stats.hasData) {
+    return (
+      <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 text-center space-y-1.5">
+        <div className="flex items-center justify-center gap-2 text-xs font-bold text-neutral-700 dark:text-neutral-200">
+          <BarChart2 className="w-4 h-4 text-neutral-400" />
+          <span>Сравнение результативности за 5 последних матчей</span>
+        </div>
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+          {match.statsLoading
+            ? 'Загружаем реальную статистику голов за последние 5 игр...'
+            : 'Для этого матча пока нет данных о последних сыгранных встречах.'}
+        </p>
+      </div>
+    );
+  }
 
   // Данные для горизонтальной гистограммы Recharts (layout="vertical")
   const horizontalChartData = [
@@ -280,9 +283,9 @@ export const RecentGoalsComparisonCard: React.FC<RecentGoalsComparisonCardProps>
         </div>
 
         <div className="p-3 bg-neutral-50 dark:bg-neutral-800/60 rounded-xl border border-neutral-200 dark:border-neutral-800 text-xs">
-          <div className="text-neutral-500">{homeTeam} (ТБ 2.5 в 5 играх)</div>
+          <div className="text-neutral-500">{homeTeam} (ТБ 2.5 в {stats.homeMatchesCount} играх)</div>
           <div className="mt-1 text-sm font-bold font-mono text-blue-600 dark:text-blue-400">
-            {stats.homeOver25Count} из 5 ({stats.homeOver25Percent}%)
+            {stats.homeOver25Count} из {stats.homeMatchesCount} ({stats.homeOver25Percent}%)
           </div>
           <div className="mt-0.5 text-[10px] text-neutral-400">
             Матчей с 3+ мячами
@@ -290,9 +293,9 @@ export const RecentGoalsComparisonCard: React.FC<RecentGoalsComparisonCardProps>
         </div>
 
         <div className="p-3 bg-neutral-50 dark:bg-neutral-800/60 rounded-xl border border-neutral-200 dark:border-neutral-800 text-xs">
-          <div className="text-neutral-500">{awayTeam} (ТБ 2.5 в 5 играх)</div>
+          <div className="text-neutral-500">{awayTeam} (ТБ 2.5 в {stats.awayMatchesCount} играх)</div>
           <div className="mt-1 text-sm font-bold font-mono text-emerald-600 dark:text-emerald-400">
-            {stats.awayOver25Count} из 5 ({stats.awayOver25Percent}%)
+            {stats.awayOver25Count} из {stats.awayMatchesCount} ({stats.awayOver25Percent}%)
           </div>
           <div className="mt-0.5 text-[10px] text-neutral-400">
             Матчей с 3+ мячами

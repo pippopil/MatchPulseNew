@@ -65,6 +65,17 @@ export const FormIndexCard: React.FC<FormIndexCardProps> = ({ match }) => {
         ? 'bg-blue-600 dark:bg-blue-500'
         : 'bg-emerald-600 dark:bg-emerald-500';
 
+    if (!profile.hasData) {
+      return (
+        <div className="space-y-2 min-w-0 p-3 rounded-lg bg-neutral-50 dark:bg-neutral-800/40 border border-dashed border-neutral-300 dark:border-neutral-700 text-center">
+          <div className={`text-xs font-bold truncate ${teamAccent}`}>{profile.teamName}</div>
+          <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+            {match.statsLoading ? 'Загрузка реальной формы...' : 'Нет данных о последних матчах'}
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="space-y-3 min-w-0">
         {/* Team name + Form Index value */}
@@ -81,7 +92,7 @@ export const FormIndexCard: React.FC<FormIndexCardProps> = ({ match }) => {
               <span className="text-[11px] font-normal text-neutral-400">/100</span>
             </div>
             <div className="text-[10px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400 mt-0.5">
-              {profile.totalPoints}/15 очк.
+              {profile.totalPoints}/{profile.maxPoints} очк.
             </div>
           </div>
         </div>
@@ -94,7 +105,7 @@ export const FormIndexCard: React.FC<FormIndexCardProps> = ({ match }) => {
           />
         </div>
 
-        {/* Graphical 5-Match W/D/L Vertical Step Bars (Oldest -> Newest) */}
+        {/* Graphical W/D/L Vertical Step Bars (Oldest -> Newest) */}
         <div className="grid grid-cols-5 gap-1.5 items-end h-14 pt-1">
           {profile.matches.map((m) => {
             const barHeight = m.result === 'W' ? '100%' : m.result === 'D' ? '56%' : '26%';
@@ -115,7 +126,11 @@ export const FormIndexCard: React.FC<FormIndexCardProps> = ({ match }) => {
               <div
                 key={m.index}
                 className="flex flex-col items-center justify-end h-full gap-1 group"
-                title={`${m.date} · ${m.isHome ? 'Дома' : 'В гостях'} против ${m.opponent} (${m.score}) — ${m.resultRu}`}
+                title={
+                  profile.hasDetailedMatches
+                    ? `${m.date} · ${m.isHome ? 'Дома' : 'В гостях'} против ${m.opponent} (${m.score}) — ${m.resultRu}`
+                    : `Матч ${m.index}: ${m.resultRu}`
+                }
               >
                 <div className="w-full flex-1 flex items-end">
                   <div
@@ -141,12 +156,34 @@ export const FormIndexCard: React.FC<FormIndexCardProps> = ({ match }) => {
             <strong className="text-rose-600 dark:text-rose-400">{profile.losses}П</strong>
           </span>
           <span>
-            Мячи: <strong className="text-neutral-800 dark:text-neutral-200">{profile.goalsFor5}:{profile.goalsAgainst5}</strong>
+            {profile.hasDetailedMatches ? (
+              <>
+                Мячи: <strong className="text-neutral-800 dark:text-neutral-200">{profile.goalsFor5}:{profile.goalsAgainst5}</strong>
+              </>
+            ) : (
+              <span className="text-neutral-400">Мячи: —</span>
+            )}
           </span>
         </div>
       </div>
     );
   };
+
+  if (!analysis.hasData) {
+    return (
+      <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-5 text-center space-y-1.5">
+        <div className="flex items-center justify-center gap-2 text-xs font-bold text-neutral-700 dark:text-neutral-200">
+          <Activity className="w-4 h-4 text-neutral-400" />
+          <span>Индекс формы (последние 5 матчей)</span>
+        </div>
+        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+          {match.statsLoading
+            ? 'Загружаем реальные результаты последних матчей...'
+            : 'Для этого матча внешний источник пока не предоставил историю последних игр.'}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-4 space-y-3.5">
@@ -155,7 +192,7 @@ export const FormIndexCard: React.FC<FormIndexCardProps> = ({ match }) => {
         <div className="flex items-center gap-2 min-w-0">
           <Activity className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <h4 className="text-xs font-bold text-neutral-900 dark:text-neutral-100">
-            Индекс формы (Form Index · последние 5 матчей)
+            Индекс формы (Form Index · старейший → последний)
           </h4>
         </div>
 

@@ -205,10 +205,11 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
     }
   };
 
-  const homeMatchesCount = homeTeamStats?.matchesPlayed || 10;
-  const awayMatchesCount = awayTeamStats?.matchesPlayed || 10;
-  const h2hMatchesCount = h2h?.totalMatches || 4;
+  const homeMatchesCount = homeTeamStats?.matchesPlayed || 0;
+  const awayMatchesCount = awayTeamStats?.matchesPlayed || 0;
+  const h2hMatchesCount = h2h?.totalMatches || 0;
   const totalSampleMatches = homeMatchesCount + awayMatchesCount + h2hMatchesCount;
+  const hasRealSample = Boolean(match.isRealForm || match.isRealH2H || homeTeamStats?.isReal || awayTeamStats?.isReal || h2h?.isReal);
 
   const timeInfo = formatMatchTime(
     match.startTime,
@@ -228,10 +229,23 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
             <span>·</span>
             <span className="text-emerald-600 dark:text-emerald-400 font-mono font-medium">{match.source}</span>
             <span>·</span>
-            <span className="bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded font-mono font-bold flex items-center gap-1 text-[11px]">
-              <Database className="w-3 h-3 text-emerald-500 dark:text-emerald-400" />
-              Статистика: {totalSampleMatches} матчей ({homeMatchesCount}+{awayMatchesCount}+{h2hMatchesCount} H2H)
-            </span>
+            {match.statsLoading ? (
+              <span className="bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-500/30 px-2 py-0.5 rounded font-mono font-semibold flex items-center gap-1 text-[11px]">
+                <Database className="w-3 h-3 animate-pulse" />
+                Загрузка реальной статистики...
+              </span>
+            ) : hasRealSample && totalSampleMatches > 0 ? (
+              <span className="bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded font-mono font-bold flex items-center gap-1 text-[11px]">
+                <Database className="w-3 h-3 text-emerald-500 dark:text-emerald-400" />
+                {match.statsSource ? `${match.statsSource}: ` : 'Статистика: '}
+                {totalSampleMatches} матчей ({homeMatchesCount}+{awayMatchesCount}+{h2hMatchesCount} H2H)
+              </span>
+            ) : (
+              <span className="bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 border border-neutral-300 dark:border-neutral-700 px-2 py-0.5 rounded font-mono flex items-center gap-1 text-[11px]">
+                <Database className="w-3 h-3" />
+                Нет данных о форме/H2H
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-3">
@@ -276,22 +290,28 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
               </h3>
               <div className="flex items-center gap-1 justify-center md:justify-end mt-1 text-xs text-neutral-500 dark:text-neutral-400">
                 <span>Форма:</span>
-                <div className="flex gap-1 font-mono font-bold text-[10px]">
-                  {homeTeamStats.form.map((res, i) => (
-                    <span
-                      key={i}
-                      className={`w-4 h-4 rounded-xs flex items-center justify-center font-bold text-white ${
-                        res === 'W'
-                          ? 'bg-emerald-600'
-                          : res === 'D'
-                          ? 'bg-amber-600'
-                          : 'bg-rose-600'
-                      }`}
-                    >
-                      {res}
-                    </span>
-                  ))}
-                </div>
+                {homeTeamStats.form && homeTeamStats.form.length > 0 ? (
+                  <div className="flex gap-1 font-mono font-bold text-[10px]" title="Последние матчи (слева старейший, справа последний)">
+                    {homeTeamStats.form.map((res, i) => (
+                      <span
+                        key={i}
+                        className={`w-4 h-4 rounded-xs flex items-center justify-center font-bold text-white ${
+                          res === 'W'
+                            ? 'bg-emerald-600'
+                            : res === 'D'
+                            ? 'bg-amber-600'
+                            : 'bg-rose-600'
+                        }`}
+                      >
+                        {res}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="text-[11px] font-mono text-neutral-400">
+                    {match.statsLoading ? '...' : '—'}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -304,7 +324,9 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
                   {match.homeScore ?? 0} : {match.awayScore ?? 0}
                 </div>
                 <div className="text-[11px] font-mono text-neutral-500 dark:text-neutral-400 mt-1">
-                  1-й тайм: {match.halfTimeScore || `${match.homeScore ?? 0}:${match.awayScore ?? 0}`}
+                  {match.halfTimeScore
+                    ? `1-й тайм: ${match.halfTimeScore}`
+                    : match.livePeriod || 'Идёт матч'}
                 </div>
               </>
             ) : match.status === 'finished' ? (
@@ -338,22 +360,28 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
               </h3>
               <div className="flex items-center justify-center md:justify-start gap-1 mt-1 text-xs text-neutral-500 dark:text-neutral-400">
                 <span>Форма:</span>
-                <div className="flex gap-1 font-mono font-bold text-[10px]">
-                  {awayTeamStats.form.map((res, i) => (
-                    <span
-                      key={i}
-                      className={`w-4 h-4 rounded-xs flex items-center justify-center font-bold text-white ${
-                        res === 'W'
-                          ? 'bg-emerald-600'
-                          : res === 'D'
-                          ? 'bg-amber-600'
-                          : 'bg-rose-600'
-                      }`}
-                    >
-                      {res}
-                    </span>
-                  ))}
-                </div>
+                {awayTeamStats.form && awayTeamStats.form.length > 0 ? (
+                  <div className="flex gap-1 font-mono font-bold text-[10px]" title="Последние матчи (слева старейший, справа последний)">
+                    {awayTeamStats.form.map((res, i) => (
+                      <span
+                        key={i}
+                        className={`w-4 h-4 rounded-xs flex items-center justify-center font-bold text-white ${
+                          res === 'W'
+                            ? 'bg-emerald-600'
+                            : res === 'D'
+                            ? 'bg-amber-600'
+                            : 'bg-rose-600'
+                        }`}
+                      >
+                        {res}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="text-[11px] font-mono text-neutral-400">
+                    {match.statsLoading ? '...' : '—'}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -377,10 +405,17 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
               <span>·</span>
               <span>Обе забьют: <strong className="text-emerald-600 dark:text-emerald-400 font-mono">{metrics.predBTTS}%</strong></span>
               <span>·</span>
-              <span className="text-emerald-700 dark:text-emerald-300 font-mono font-semibold flex items-center gap-1 bg-emerald-50 dark:bg-neutral-800 border border-emerald-500/20 dark:border-neutral-700 px-2 py-0.5 rounded">
-                <Database className="w-3 h-3 text-emerald-500 dark:text-emerald-400" />
-                Выборка: {totalSampleMatches} матчей ({homeMatchesCount}+{awayMatchesCount}+{h2hMatchesCount} H2H)
-              </span>
+              {hasRealSample && totalSampleMatches > 0 ? (
+                <span className="text-emerald-700 dark:text-emerald-300 font-mono font-semibold flex items-center gap-1 bg-emerald-50 dark:bg-neutral-800 border border-emerald-500/20 dark:border-neutral-700 px-2 py-0.5 rounded">
+                  <Database className="w-3 h-3 text-emerald-500 dark:text-emerald-400" />
+                  Выборка: {totalSampleMatches} матчей ({homeMatchesCount}+{awayMatchesCount}+{h2hMatchesCount} H2H)
+                </span>
+              ) : (
+                <span className="text-neutral-500 dark:text-neutral-400 font-mono flex items-center gap-1 bg-neutral-100 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 px-2 py-0.5 rounded">
+                  <Database className="w-3 h-3" />
+                  {match.statsLoading ? 'Загрузка...' : 'Выборка: нет данных'}
+                </span>
+              )}
             </div>
           </div>
         )}

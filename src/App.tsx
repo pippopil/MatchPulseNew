@@ -2,9 +2,9 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { MatchAnalysis, FilterState, TelegramConfig, SignalRecord } from './types/football';
 import { 
   getInitialMatchData, 
-  advanceLiveMatches, 
   exportMatchesToCSV,
-  fetchMatchesFromParser 
+  fetchMatchesFromParser,
+  enrichMatchDetails
 } from './services/footballParser';
 import { 
   getStoredTelegramConfig, 
@@ -73,6 +73,8 @@ export default function App() {
   const [isMonitoring, setIsMonitoring] = useState<boolean>(true);
   const [isAppActive, setIsAppActive] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [enrichingMatchId, setEnrichingMatchId] = useState<string | null>(null);
+  const enrichedCacheRef = useRef<Map<string, { data: MatchAnalysis; fetchedAt: number }>>(new Map());
   const [refreshInterval, setRefreshInterval] = useState<number>(15);
   const [countdown, setCountdown] = useState<number>(15);
   const [isDark, setIsDark] = useState<boolean>(true);
@@ -229,6 +231,29 @@ export default function App() {
     };
   }, []);
 
+  const mergeWithEnrichedCache = (incoming: MatchAnalysis[]): MatchAnalysis[] => {
+    return incoming.map((m) => {
+      const cached = enrichedCacheRef.current.get(m.id)?.data;
+      if (!cached) return m;
+      return {
+        ...m,
+        homeTeamStats: m.homeTeamStats?.isReal ? m.homeTeamStats : cached.homeTeamStats?.isReal ? cached.homeTeamStats : m.homeTeamStats,
+        awayTeamStats: m.awayTeamStats?.isReal ? m.awayTeamStats : cached.awayTeamStats?.isReal ? cached.awayTeamStats : m.awayTeamStats,
+        h2h: m.h2h?.isReal ? m.h2h : cached.h2h?.isReal ? cached.h2h : m.h2h,
+        isRealForm: Boolean(m.isRealForm || cached.isRealForm),
+        isRealH2H: Boolean(m.isRealH2H || cached.isRealH2H),
+        isRealEvents: Boolean(m.isRealEvents || cached.isRealEvents),
+        statsSource: m.statsSource || cached.statsSource,
+        halfTimeScore: m.halfTimeScore || cached.halfTimeScore,
+        liveEvents: m.liveEvents && m.liveEvents.length > 0 ? m.liveEvents : cached.liveEvents,
+        liveStats: m.liveStats?.isReal ? m.liveStats : cached.liveStats?.isReal ? cached.liveStats : m.liveStats,
+        externalIds: { ...(cached.externalIds || {}), ...(m.externalIds || {}) },
+        metrics: cached.isRealForm && !m.isRealForm ? cached.metrics : m.metrics,
+        intervals15: cached.isRealForm && !m.isRealForm ? cached.intervals15 : m.intervals15
+      };
+    });
+  };
+
   // Запуск парсера при монтировании и при переключении источника
   useEffect(() => {
     let isMounted = true;
@@ -236,10 +261,11 @@ export default function App() {
     fetchMatchesFromParser(filters.sourceType)
       .then((parsed) => {
         if (isMounted && parsed && parsed.length > 0) {
-          setMatches(parsed);
+          const merged = mergeWithEnrichedCache(parsed);
+          setMatches(merged);
           setSelectedMatchId((prev) => {
-            const exists = parsed.some((m) => m.id === prev);
-            return exists ? prev : parsed[0].id;
+            const exists = merged.some((m) => m.id === prev);
+            return exists ? prev : merged[0].id;
           });
         }
       })
@@ -253,10 +279,54 @@ export default function App() {
     };
   }, [filters.sourceType]);
 
-  // Selected match instance
+  // Selected match instance (with live loading flag while real stats are being fetched)
   const selectedMatch = useMemo(() => {
-    return matches.find((m) => m.id === selectedMatchId) || matches[0] || null;
-  }, [matches, selectedMatchId]);
+    const found = matches.find((m) => m.id === selectedMatchId) || matches[0] || null;
+    if (!found) return null;
+    return {
+      ...found,
+      statsLoading: enrichingMatchId === found.id
+    };
+  }, [matches, selectedMatchId, enrichingMatchId]);
+
+  // On-demand enrichment of real form, last 10 matches, H2H, live stats, and events for the selected match
+  useEffect(() => {
+    const target = matches.find((m) => m.id === selectedMatchId) || matches[0];
+    if (!target) return;
+
+    const cached = enrichedCacheRef.current.get(target.id);
+    const now = Date.now();
+    const needsRefresh =
+      !cached ||
+      (target.status === 'live' && now - cached.fetchedAt > 25_000) ||
+      (!target.isRealForm && now - cached.fetchedAt > 5 * 60 * 1000);
+
+    if (!needsRefresh) return;
+
+    let cancelled = false;
+    setEnrichingMatchId(target.id);
+
+    enrichMatchDetails(target)
+      .then((enriched) => {
+        if (cancelled) return;
+        enrichedCacheRef.current.set(target.id, { data: enriched, fetchedAt: Date.now() });
+        setMatches((prev) =>
+          prev.map((m) => (m.id === enriched.id ? { ...m, ...enriched, statsLoading: false } : m))
+        );
+      })
+      .catch(() => {
+        // Keep current honest state
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setEnrichingMatchId((cur) => (cur === target.id ? null : cur));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedMatchId, matches.length]);
 
   // Filtering matches
   const filteredMatches = useMemo(() => {
@@ -387,33 +457,12 @@ export default function App() {
           fetchMatchesFromParser(filters.sourceType)
             .then((refreshed) => {
               if (refreshed && refreshed.length > 0) {
-                setMatches(refreshed);
+                const merged = mergeWithEnrichedCache(refreshed);
+                setMatches(merged);
               }
             })
             .catch(() => {
-              // Локальное продвижение минут лайва
-              setMatches((currentMatches) => {
-                const { updatedMatches, newGoalEvent } = advanceLiveMatches(currentMatches);
-                if (newGoalEvent) {
-                  // Отправка в Telegram при включенном боте
-                  if (telegramConfig.enabled && telegramConfig.notifyOnGoals) {
-                    sendLiveGoalTelegramNotification(
-                      newGoalEvent.match,
-                      newGoalEvent.event.player,
-                      newGoalEvent.event.minute,
-                      telegramConfig
-                    ).catch(console.error);
-                  }
-
-                  setRecentNotification({
-                    id: String(Date.now()),
-                    title: `⚽ ГОЛ В ЛАЙВЕ: ${newGoalEvent.match.homeTeam} vs ${newGoalEvent.match.awayTeam}`,
-                    message: `${newGoalEvent.event.player} забивает на ${newGoalEvent.event.minute}'! Счет: ${newGoalEvent.match.homeScore}:${newGoalEvent.match.awayScore}`
-                  });
-                  setTimeout(() => setRecentNotification(null), 6000);
-                }
-                return updatedMatches;
-              });
+              // Не симулируем фейковые голы при временной недоступности сети
             });
           return refreshInterval;
         }
@@ -422,14 +471,27 @@ export default function App() {
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [isMonitoring, isAppActive, refreshInterval, filters.sourceType, telegramConfig]);
+  }, [isMonitoring, isAppActive, refreshInterval, filters.sourceType]);
 
   // Manual refresh handler
   const handleManualRefresh = async () => {
     setIsLoading(true);
     try {
       const refreshed = await fetchMatchesFromParser(filters.sourceType);
-      setMatches(refreshed);
+      const merged = mergeWithEnrichedCache(refreshed);
+      setMatches(merged);
+      const active = merged.find((m) => m.id === selectedMatchId) || merged[0];
+      if (active) {
+        setEnrichingMatchId(active.id);
+        enrichMatchDetails(active)
+          .then((enriched) => {
+            enrichedCacheRef.current.set(active.id, { data: enriched, fetchedAt: Date.now() });
+            setMatches((prev) =>
+              prev.map((m) => (m.id === enriched.id ? { ...m, ...enriched, statsLoading: false } : m))
+            );
+          })
+          .finally(() => setEnrichingMatchId(null));
+      }
       setCountdown(refreshInterval);
     } finally {
       setIsLoading(false);

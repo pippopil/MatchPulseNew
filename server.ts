@@ -5,6 +5,7 @@ import zlib from 'node:zlib';
 import { exec } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseLiveAndUpcomingFootballMatches } from './src/server/realFootballParser';
+import { enrichSingleMatch } from './src/server/realMatchEnricher';
 import { DataSourceType } from './src/types/football';
 import { EMBEDDED_FILES, EmbeddedAsset } from './src/server/embeddedAssets';
 
@@ -181,6 +182,35 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ error: err?.message || 'Parser failure' }));
     }
+    return;
+  }
+
+  // 1b. API endpoint: /api/match-details (реальная форма, H2H, live-статистика и события)
+  if (reqUrl.pathname === '/api/match-details' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => {
+      if (body.length < 512 * 1024) body += chunk;
+    });
+    req.on('end', async () => {
+      try {
+        const parsed = JSON.parse(body || '{}');
+        if (!parsed || typeof parsed.id !== 'string' || typeof parsed.homeTeam !== 'string' || typeof parsed.awayTeam !== 'string') {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Invalid match payload' }));
+          return;
+        }
+        const enriched = await enrichSingleMatch(parsed);
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, must-revalidate'
+        });
+        res.end(JSON.stringify(enriched));
+      } catch (err: any) {
+        console.error('[Match Details API Error]', err);
+        res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: err?.message || 'Enricher failure' }));
+      }
+    });
     return;
   }
 

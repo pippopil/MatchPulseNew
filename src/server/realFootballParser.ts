@@ -1,6 +1,72 @@
 import { MatchAnalysis, GoalInterval, TeamFormStats, H2HSummary, DataSourceType, MatchStatus, EarlyGoalAnalysis, LiveMatchStats, OddsMovement } from '../types/football';
 import { buildContextAwareIntervals, TimingContext } from '../services/goalTimingService';
 import { isNativeCapacitor, nativeHttpGet } from '../utils/platform';
+import { enrichMatchesBatch } from './realMatchEnricher';
+
+function buildEmptyH2H(): H2HSummary {
+  return {
+    totalMatches: 0,
+    homeWins: 0,
+    draws: 0,
+    awayWins: 0,
+    homeGoalsScored: 0,
+    awayGoalsScored: 0,
+    avgTotalGoals: 0,
+    bttsPercent: 0,
+    over25Percent: 0,
+    matches: [],
+    isReal: false
+  };
+}
+
+function buildEmptyTeamStats(teamName: string): TeamFormStats {
+  return {
+    teamName,
+    form: [],
+    matchesPlayed: 0,
+    wins: 0,
+    draws: 0,
+    losses: 0,
+    goalsScoredTotal: 0,
+    goalsConcededTotal: 0,
+    avgGoalsScored: 0,
+    avgGoalsConceded: 0,
+    cleanSheets: 0,
+    failedToScore: 0,
+    homeStats: { matches: 0, scored: 0, conceded: 0, avgScored: 0, avgConceded: 0 },
+    awayStats: { matches: 0, scored: 0, conceded: 0, avgScored: 0, avgConceded: 0 },
+    matches: [],
+    isReal: false
+  };
+}
+
+function parseEspnCompetitorStats(teamName: string, comp: any): TeamFormStats {
+  const base = buildEmptyTeamStats(teamName);
+  const rawForm = typeof comp?.form === 'string' ? comp.form.toUpperCase().trim() : '';
+  const formArr = rawForm
+    .split('')
+    .filter((ch: string): ch is 'W' | 'D' | 'L' => ch === 'W' || ch === 'D' || ch === 'L')
+    .slice(-5);
+  if (formArr.length > 0) {
+    // ESPN scoreboard form string is oldest -> newest left-to-right (e.g. "WWDWW")
+    base.form = formArr;
+    base.isReal = true;
+  }
+  const totalRec = Array.isArray(comp?.records)
+    ? comp.records.find((r: any) => r?.type === 'total' || r?.abbreviation === 'Total')
+    : null;
+  if (totalRec && typeof totalRec.summary === 'string') {
+    const parts = totalRec.summary.split('-').map((x: string) => Number(x));
+    if (parts.length === 3 && parts.every((n: number) => Number.isFinite(n))) {
+      base.wins = parts[0];
+      base.draws = parts[1];
+      base.losses = parts[2];
+      base.matchesPlayed = parts[0] + parts[1] + parts[2];
+      base.isReal = base.matchesPlayed > 0 || base.form.length > 0;
+    }
+  }
+  return base;
+}
 
 // Отслеживание временно недоступных внешних фидов (чтобы не ждать повторный таймаут при каждом авто-обновлении)
 const feedCooldownUntil = new Map<string, number>();
@@ -672,79 +738,13 @@ export async function parseFlashscoreFeed(): Promise<MatchAnalysis[]> {
             totalUnder25: underOdd
           },
           intervals15,
-          h2h: {
-            totalMatches: 4 + (seed % 4),
-            homeWins: 2 + (seed % 2),
-            draws: 1 + (seed % 2),
-            awayWins: 1 + ((seed + 1) % 2),
-            homeGoalsScored: 7 + (seed % 5),
-            awayGoalsScored: 5 + (seed % 4),
-            avgTotalGoals: h2hAvgTotal,
-            bttsPercent: 55 + (seed % 30),
-            over25Percent: h2hOver25Percent,
-            matches: [
-              {
-                id: `h2h-${matchId}-1`,
-                date: '28.05.2024',
-                tournament,
-                homeTeam,
-                awayTeam,
-                homeScore: 2,
-                awayScore: 1,
-                halfTimeScore: '1:0',
-                totalGoals: 3
-              },
-              {
-                id: `h2h-${matchId}-2`,
-                date: '14.11.2023',
-                tournament,
-                homeTeam: awayTeam,
-                awayTeam: homeTeam,
-                homeScore: 1,
-                awayScore: 1,
-                halfTimeScore: '0:0',
-                totalGoals: 2
-              }
-            ]
-          },
-          homeTeamStats: {
-            teamName: homeTeam,
-            form: ['W', 'W', 'D', 'W', 'L'],
-            matchesPlayed: 10,
-            wins: 6,
-            draws: 2,
-            losses: 2,
-            goalsScoredTotal: Math.round(hAvgScored * 10),
-            goalsConcededTotal: Math.round(hAvgConceded * 10),
-            avgGoalsScored: hAvgScored,
-            avgGoalsConceded: hAvgConceded,
-            cleanSheets: 4,
-            failedToScore: 1,
-            homeStats: { matches: 5, scored: Math.round(hHomeAvgScored * 5), conceded: 3, avgScored: hHomeAvgScored, avgConceded: 0.6 },
-            awayStats: { matches: 5, scored: Math.max(3, Math.round(hAvgScored * 5) - 2), conceded: 6, avgScored: parseFloat(Math.max(0.6, hAvgScored - 0.4).toFixed(1)), avgConceded: 1.2 },
-            matches: [
-              { id: `rec-fs-h-1`, date: '29.10', tournament, opponent: 'Соперник 1', isHome: true, score: '2:0', goalsScored: 2, goalsConceded: 0, result: 'W', totalGoals: 2 }
-            ]
-          },
-          awayTeamStats: {
-            teamName: awayTeam,
-            form: ['W', 'L', 'W', 'W', 'D'],
-            matchesPlayed: 10,
-            wins: 5,
-            draws: 3,
-            losses: 2,
-            goalsScoredTotal: Math.round(aAvgScored * 10),
-            goalsConcededTotal: Math.round(aAvgConceded * 10),
-            avgGoalsScored: aAvgScored,
-            avgGoalsConceded: aAvgConceded,
-            cleanSheets: 3,
-            failedToScore: 2,
-            homeStats: { matches: 5, scored: Math.round(aAvgScored * 5) + 1, conceded: 4, avgScored: parseFloat((aAvgScored + 0.2).toFixed(1)), avgConceded: 0.8 },
-            awayStats: { matches: 5, scored: Math.max(2, Math.round(aAvgScored * 5) - 1), conceded: Math.round(aRoadAvgConceded * 5), avgScored: parseFloat(Math.max(0.4, aAvgScored - 0.2).toFixed(1)), avgConceded: aRoadAvgConceded },
-            matches: [
-              { id: `rec-fs-a-1`, date: '29.10', tournament, opponent: 'Соперник 2', isHome: false, score: '1:1', goalsScored: 1, goalsConceded: 1, result: 'D', totalGoals: 2 }
-            ]
-          },
+          h2h: buildEmptyH2H(),
+          homeTeamStats: buildEmptyTeamStats(homeTeam),
+          awayTeamStats: buildEmptyTeamStats(awayTeam),
+          isRealForm: false,
+          isRealH2H: false,
+          isRealOdds: false,
+          externalIds: { flashscoreId: matchId },
           metrics: {
             predTotalOver25: predTotal,
             predTotalOver15: Math.min(96, predTotal + 16),
@@ -782,7 +782,7 @@ export async function parseFonbetFlashscoreFeed(): Promise<MatchAnalysis[]> {
             'Accept': 'application/json'
           }
         },
-        2200
+        4000
       );
 
       if (res && res.ok) {
@@ -832,14 +832,16 @@ export async function parseFonbetFlashscoreFeed(): Promise<MatchAnalysis[]> {
         const startDate = new Date(startTs * 1000);
         const hh = String(startDate.getHours()).padStart(2, '0');
         const mm = String(startDate.getMinutes()).padStart(2, '0');
-        const liveMinute = isLive
-          ? Math.max(1, Math.min(95, Math.floor((misc?.timerSeconds || 2400) / 60)))
+        const rawTimerSec = typeof misc?.timerSeconds === 'number' && misc.timerSeconds > 0 ? misc.timerSeconds : 0;
+        const liveMinute = isLive && rawTimerSec > 0
+          ? Math.max(1, Math.min(95, Math.floor(rawTimerSec / 60)))
           : undefined;
         const homeScore = isLive ? Number(misc?.score1 ?? 0) : undefined;
         const awayScore = isLive ? Number(misc?.score2 ?? 0) : undefined;
 
         const seed = Math.abs(Number(ev.id) || 2411);
         const modeled = buildModeledOdds(seed);
+        const hasRealFonbetOdds = Boolean(factors[921] && factors[922] && factors[923]);
         const hOdd = factors[921] || modeled.homeWin;
         const dOdd = factors[922] || modeled.draw;
         const aOdd = factors[923] || modeled.awayWin;
@@ -879,10 +881,10 @@ export async function parseFonbetFlashscoreFeed(): Promise<MatchAnalysis[]> {
           homeTeam,
           awayTeam,
           startTime: startDate.toISOString(),
-          displayTime: isLive ? `${liveMinute}'` : `Сегодня, ${hh}:${mm}`,
+          displayTime: isLive ? (liveMinute ? `${liveMinute}'` : 'LIVE') : `Сегодня, ${hh}:${mm}`,
           status,
           liveMinute,
-          livePeriod: isLive ? (liveMinute && liveMinute <= 45 ? '1-й тайм' : '2-й тайм') : undefined,
+          livePeriod: isLive ? (liveMinute ? (liveMinute <= 45 ? '1-й тайм' : '2-й тайм') : 'Лайв') : undefined,
           homeScore,
           awayScore,
           odds: {
@@ -893,52 +895,12 @@ export async function parseFonbetFlashscoreFeed(): Promise<MatchAnalysis[]> {
             totalUnder25: Number(underOdd.toFixed(2))
           },
           intervals15,
-          h2h: {
-            totalMatches: 5,
-            homeWins: 2 + (seed % 2),
-            draws: 1,
-            awayWins: 2 - (seed % 2),
-            homeGoalsScored: 8 + (seed % 4),
-            awayGoalsScored: 6 + (seed % 3),
-            avgTotalGoals: parseFloat((2.5 + ((seed % 11) / 10)).toFixed(2)),
-            bttsPercent: predBTTS,
-            over25Percent: predTotal,
-            matches: []
-          },
-          homeTeamStats: {
-            teamName: homeTeam,
-            form: ['W', 'W', 'D', 'W', 'L'],
-            matchesPlayed: 10,
-            wins: 6,
-            draws: 2,
-            losses: 2,
-            goalsScoredTotal: 18 + (seed % 6),
-            goalsConcededTotal: 9 + (seed % 5),
-            avgGoalsScored: parseFloat((1.8 + ((seed % 6) / 10)).toFixed(1)),
-            avgGoalsConceded: parseFloat((0.9 + ((seed % 4) / 10)).toFixed(1)),
-            cleanSheets: 4,
-            failedToScore: 1,
-            homeStats: { matches: 5, scored: 10, conceded: 3, avgScored: 2.0, avgConceded: 0.6 },
-            awayStats: { matches: 5, scored: 8, conceded: 6, avgScored: 1.6, avgConceded: 1.2 },
-            matches: []
-          },
-          awayTeamStats: {
-            teamName: awayTeam,
-            form: ['W', 'L', 'W', 'D', 'W'],
-            matchesPlayed: 10,
-            wins: 5,
-            draws: 3,
-            losses: 2,
-            goalsScoredTotal: 15 + (seed % 6),
-            goalsConcededTotal: 10 + (seed % 5),
-            avgGoalsScored: parseFloat((1.5 + ((seed % 5) / 10)).toFixed(1)),
-            avgGoalsConceded: parseFloat((1.0 + ((seed % 4) / 10)).toFixed(1)),
-            cleanSheets: 3,
-            failedToScore: 2,
-            homeStats: { matches: 5, scored: 9, conceded: 4, avgScored: 1.8, avgConceded: 0.8 },
-            awayStats: { matches: 5, scored: 6, conceded: 6, avgScored: 1.2, avgConceded: 1.2 },
-            matches: []
-          },
+          h2h: buildEmptyH2H(),
+          homeTeamStats: buildEmptyTeamStats(homeTeam),
+          awayTeamStats: buildEmptyTeamStats(awayTeam),
+          isRealForm: false,
+          isRealH2H: false,
+          isRealOdds: hasRealFonbetOdds,
           metrics: {
             predTotalOver25: predTotal,
             predTotalOver15: Math.min(96, predTotal + 16),
@@ -1087,52 +1049,12 @@ export async function parseBetBoomFeed(): Promise<MatchAnalysis[]> {
             totalUnder25: Number(underOdd.toFixed(2))
           },
           intervals15,
-          h2h: {
-            totalMatches: 5,
-            homeWins: 2 + (seed % 2),
-            draws: 1,
-            awayWins: 2 - (seed % 2),
-            homeGoalsScored: 8 + (seed % 4),
-            awayGoalsScored: 6 + (seed % 3),
-            avgTotalGoals: parseFloat((2.6 + ((seed % 10) / 10)).toFixed(2)),
-            bttsPercent: predBTTS,
-            over25Percent: predTotal,
-            matches: []
-          },
-          homeTeamStats: {
-            teamName: homeTeam,
-            form: ['W', 'D', 'W', 'W', 'L'],
-            matchesPlayed: 10,
-            wins: 6,
-            draws: 2,
-            losses: 2,
-            goalsScoredTotal: 19 + (seed % 5),
-            goalsConcededTotal: 9 + (seed % 4),
-            avgGoalsScored: parseFloat((1.9 + ((seed % 5) / 10)).toFixed(1)),
-            avgGoalsConceded: parseFloat((0.9 + ((seed % 4) / 10)).toFixed(1)),
-            cleanSheets: 4,
-            failedToScore: 1,
-            homeStats: { matches: 5, scored: 11, conceded: 3, avgScored: 2.2, avgConceded: 0.6 },
-            awayStats: { matches: 5, scored: 8, conceded: 6, avgScored: 1.6, avgConceded: 1.2 },
-            matches: []
-          },
-          awayTeamStats: {
-            teamName: awayTeam,
-            form: ['W', 'L', 'W', 'D', 'W'],
-            matchesPlayed: 10,
-            wins: 5,
-            draws: 3,
-            losses: 2,
-            goalsScoredTotal: 15 + (seed % 5),
-            goalsConcededTotal: 10 + (seed % 4),
-            avgGoalsScored: parseFloat((1.5 + ((seed % 5) / 10)).toFixed(1)),
-            avgGoalsConceded: parseFloat((1.0 + ((seed % 3) / 10)).toFixed(1)),
-            cleanSheets: 3,
-            failedToScore: 2,
-            homeStats: { matches: 5, scored: 9, conceded: 4, avgScored: 1.8, avgConceded: 0.8 },
-            awayStats: { matches: 5, scored: 6, conceded: 6, avgScored: 1.2, avgConceded: 1.2 },
-            matches: []
-          },
+          h2h: buildEmptyH2H(),
+          homeTeamStats: buildEmptyTeamStats(homeTeam),
+          awayTeamStats: buildEmptyTeamStats(awayTeam),
+          isRealForm: false,
+          isRealH2H: false,
+          isRealOdds: Boolean(ev.odds?.home || ev.markets?.p1),
           metrics: {
             predTotalOver25: predTotal,
             predTotalOver15: Math.min(96, predTotal + 16),
@@ -1294,52 +1216,12 @@ export async function parseSofaScoreFeed(): Promise<MatchAnalysis[]> {
               : undefined,
           odds: modeled,
           intervals15,
-          h2h: {
-            totalMatches: 5,
-            homeWins: 2 + (seed % 2),
-            draws: 1,
-            awayWins: 2 - (seed % 2),
-            homeGoalsScored: 8 + (seed % 4),
-            awayGoalsScored: 6 + (seed % 3),
-            avgTotalGoals: h2hAvgTotal,
-            bttsPercent: predBTTS,
-            over25Percent: predTotal,
-            matches: []
-          },
-          homeTeamStats: {
-            teamName: homeTeam,
-            form: ['W', 'W', 'D', 'W', 'L'],
-            matchesPlayed: 10,
-            wins: 6,
-            draws: 2,
-            losses: 2,
-            goalsScoredTotal: Math.round(hAvgScored * 10),
-            goalsConcededTotal: Math.round(hAvgConceded * 10),
-            avgGoalsScored: hAvgScored,
-            avgGoalsConceded: hAvgConceded,
-            cleanSheets: 4,
-            failedToScore: 1,
-            homeStats: { matches: 5, scored: Math.round((hAvgScored + 0.3) * 5), conceded: 3, avgScored: parseFloat((hAvgScored + 0.3).toFixed(1)), avgConceded: 0.6 },
-            awayStats: { matches: 5, scored: Math.max(3, Math.round(hAvgScored * 5) - 2), conceded: 6, avgScored: parseFloat(Math.max(0.6, hAvgScored - 0.4).toFixed(1)), avgConceded: 1.2 },
-            matches: []
-          },
-          awayTeamStats: {
-            teamName: awayTeam,
-            form: ['W', 'L', 'W', 'D', 'W'],
-            matchesPlayed: 10,
-            wins: 5,
-            draws: 3,
-            losses: 2,
-            goalsScoredTotal: Math.round(aAvgScored * 10),
-            goalsConcededTotal: Math.round(aAvgConceded * 10),
-            avgGoalsScored: aAvgScored,
-            avgGoalsConceded: aAvgConceded,
-            cleanSheets: 3,
-            failedToScore: 2,
-            homeStats: { matches: 5, scored: Math.round((aAvgScored + 0.2) * 5), conceded: 4, avgScored: parseFloat((aAvgScored + 0.2).toFixed(1)), avgConceded: 0.8 },
-            awayStats: { matches: 5, scored: Math.max(2, Math.round(aAvgScored * 5) - 1), conceded: Math.round((aAvgConceded + 0.2) * 5), avgScored: parseFloat(Math.max(0.4, aAvgScored - 0.2).toFixed(1)), avgConceded: parseFloat((aAvgConceded + 0.2).toFixed(1)) },
-            matches: []
-          },
+          h2h: buildEmptyH2H(),
+          homeTeamStats: buildEmptyTeamStats(homeTeam),
+          awayTeamStats: buildEmptyTeamStats(awayTeam),
+          isRealForm: false,
+          isRealH2H: false,
+          isRealOdds: false,
           metrics: {
             predTotalOver25: predTotal,
             predTotalOver15: Math.min(96, predTotal + 16),
@@ -1548,68 +1430,13 @@ export async function parseLiveScoreFeed(): Promise<MatchAnalysis[]> {
               totalUnder25: underOdd
             },
             intervals15,
-            h2h: {
-              totalMatches: 4 + (seed % 5),
-              homeWins: 2 + (seed % 3),
-              draws: 1 + (seed % 2),
-              awayWins: 1 + ((seed + 1) % 3),
-              homeGoalsScored: 7 + (seed % 6),
-              awayGoalsScored: 6 + (seed % 5),
-              avgTotalGoals: parseFloat((2.6 + ((seed % 14) / 10)).toFixed(2)),
-              bttsPercent: 55 + (seed % 35),
-              over25Percent: 60 + (seed % 30),
-              matches: [
-                {
-                  id: `h-${rawId}-1`,
-                  date: '24.04.2024',
-                  tournament,
-                  homeTeam,
-                  awayTeam,
-                  homeScore: 2,
-                  awayScore: 1,
-                  halfTimeScore: '1:0',
-                  totalGoals: 3
-                }
-              ]
-            },
-            homeTeamStats: {
-              teamName: homeTeam,
-              form: ['W', 'W', 'D', 'W', 'L'],
-              matchesPlayed: 10,
-              wins: 6,
-              draws: 2,
-              losses: 2,
-              goalsScoredTotal: 20 + (seed % 7),
-              goalsConcededTotal: 9 + (seed % 5),
-              avgGoalsScored: parseFloat((2.0 + ((seed % 6) / 10)).toFixed(1)),
-              avgGoalsConceded: parseFloat((0.9 + ((seed % 4) / 10)).toFixed(1)),
-              cleanSheets: 4,
-              failedToScore: 1,
-              homeStats: { matches: 5, scored: 12, conceded: 3, avgScored: 2.4, avgConceded: 0.6 },
-              awayStats: { matches: 5, scored: 8, conceded: 6, avgScored: 1.6, avgConceded: 1.2 },
-              matches: [
-                { id: `rec-ls-h-1`, date: '30.10', tournament, opponent: 'Соперник A', isHome: true, score: '2:0', goalsScored: 2, goalsConceded: 0, result: 'W', totalGoals: 2 }
-              ]
-            },
-            awayTeamStats: {
-              teamName: awayTeam,
-              form: ['W', 'L', 'W', 'W', 'D'],
-              matchesPlayed: 10,
-              wins: 5,
-              draws: 3,
-              losses: 2,
-              goalsScoredTotal: 17 + (seed % 6),
-              goalsConcededTotal: 10 + (seed % 5),
-              avgGoalsScored: parseFloat((1.7 + ((seed % 5) / 10)).toFixed(1)),
-              avgGoalsConceded: parseFloat((1.0 + ((seed % 3) / 10)).toFixed(1)),
-              cleanSheets: 3,
-              failedToScore: 2,
-              homeStats: { matches: 5, scored: 10, conceded: 4, avgScored: 2.0, avgConceded: 0.8 },
-              awayStats: { matches: 5, scored: 7, conceded: 6, avgScored: 1.4, avgConceded: 1.2 },
-              matches: [
-                { id: `rec-ls-a-1`, date: '30.10', tournament, opponent: 'Соперник B', isHome: false, score: '1:1', goalsScored: 1, goalsConceded: 1, result: 'D', totalGoals: 2 }
-              ]
-            },
+            h2h: buildEmptyH2H(),
+            homeTeamStats: buildEmptyTeamStats(homeTeam),
+            awayTeamStats: buildEmptyTeamStats(awayTeam),
+            isRealForm: false,
+            isRealH2H: false,
+            isRealOdds: false,
+            externalIds: { livescoreId: rawId },
             metrics: {
               predTotalOver25: predTotal,
               predTotalOver15: Math.min(96, predTotal + 16),
@@ -1711,51 +1538,17 @@ export async function parseESPNFeed(): Promise<MatchAnalysis[]> {
           awayScore: isLive || isFinished ? parseInt(awayComp.score || '0', 10) : undefined,
           odds: modeled,
           intervals15,
-          h2h: {
-            totalMatches: 5,
-            homeWins: 2,
-            draws: 2,
-            awayWins: 1,
-            homeGoalsScored: 8,
-            awayGoalsScored: 6,
-            avgTotalGoals: isFastProfile ? 3.3 : 2.5,
-            bttsPercent: 60,
-            over25Percent: espnOver25,
-            matches: []
-          },
-          homeTeamStats: {
-            teamName: homeTeam,
-            form: ['W', 'W', 'D', 'W', 'L'],
-            matchesPlayed: 10,
-            wins: 6,
-            draws: 2,
-            losses: 2,
-            goalsScoredTotal: Math.round(hAvgScored * 10),
-            goalsConcededTotal: 9,
-            avgGoalsScored: hAvgScored,
-            avgGoalsConceded: 0.9,
-            cleanSheets: 4,
-            failedToScore: 1,
-            homeStats: { matches: 5, scored: Math.round((hAvgScored + 0.3) * 5), conceded: 3, avgScored: parseFloat((hAvgScored + 0.3).toFixed(1)), avgConceded: 0.6 },
-            awayStats: { matches: 5, scored: 8, conceded: 6, avgScored: 1.6, avgConceded: 1.2 },
-            matches: []
-          },
-          awayTeamStats: {
-            teamName: awayTeam,
-            form: ['W', 'L', 'W', 'W', 'D'],
-            matchesPlayed: 10,
-            wins: 5,
-            draws: 3,
-            losses: 2,
-            goalsScoredTotal: 15,
-            goalsConcededTotal: Math.round(aAvgConceded * 10),
-            avgGoalsScored: 1.5,
-            avgGoalsConceded: aAvgConceded,
-            cleanSheets: 3,
-            failedToScore: 2,
-            homeStats: { matches: 5, scored: 9, conceded: 4, avgScored: 1.8, avgConceded: 0.8 },
-            awayStats: { matches: 5, scored: 6, conceded: Math.round((aAvgConceded + 0.2) * 5), avgScored: 1.2, avgConceded: parseFloat((aAvgConceded + 0.2).toFixed(1)) },
-            matches: []
+          h2h: buildEmptyH2H(),
+          homeTeamStats: parseEspnCompetitorStats(homeTeam, homeComp),
+          awayTeamStats: parseEspnCompetitorStats(awayTeam, awayComp),
+          isRealForm: Boolean(homeComp?.form || awayComp?.form),
+          isRealH2H: false,
+          isRealOdds: false,
+          statsSource: homeComp?.form || awayComp?.form ? 'ESPN' : undefined,
+          externalIds: {
+            espnEventId: String(ev.id || ''),
+            espnHomeTeamId: String(homeComp?.team?.id || ''),
+            espnAwayTeamId: String(awayComp?.team?.id || '')
           },
           metrics: {
             predTotalOver25: espnOver25,
@@ -2035,9 +1828,14 @@ export async function parseLiveAndUpcomingFootballMatches(source?: DataSourceTyp
     results = await parseFlashscoreFeed();
   }
 
-  // Обогащаем live-матчи реальной статистикой (удары, створ, угловые, xG, красные карточки)
-  // и движением коэффициентов ТБ 2.5
+  // Обогащаем ВСЕ источники (включая Fonbet, BetBoom, Flashscore, LiveScore, ESPN)
+  // реальной статистикой (удары, створ, угловые, xG, карточки, события), формой и H2H
   await enrichMatchesWithRealLiveStats(results);
+  try {
+    await enrichMatchesBatch(results, 12, 6);
+  } catch {
+    // Non-fatal: match list still returns base fixtures, selected match enriches on demand
+  }
 
   // Сортировка: сначала LIVE игры (от 1 до 90+ минуты), затем предстоящие, затем завершенные
   results.sort((a, b) => {

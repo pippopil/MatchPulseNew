@@ -23,13 +23,16 @@ interface TeamStreaksCardProps {
 function calculateStreaksForTeam(stats?: TeamFormStats): TeamStreakBadge[] {
   if (!stats) return [];
 
-  const form = stats.form || [];
-  const matches = stats.matches || [];
+  // stats.form is ordered oldest -> newest (matching OneSports/Flashscore), so reverse for current active streaks
+  const formNewestFirst = [...(stats.form || [])].reverse();
+  const matchesNewestFirst = stats.matches || [];
+  if (formNewestFirst.length === 0 && matchesNewestFirst.length === 0) return [];
+
   const badges: TeamStreakBadge[] = [];
 
   // 1. Серия побед (Win streak)
   let winStreak = 0;
-  for (const res of form) {
+  for (const res of formNewestFirst) {
     if (res === 'W') winStreak++;
     else break;
   }
@@ -38,9 +41,7 @@ function calculateStreaksForTeam(stats?: TeamFormStats): TeamStreakBadge[] {
       id: 'win_streak',
       type: 'win',
       count: winStreak,
-      label: winStreak >= 5 
-        ? `${winStreak} побед подряд` 
-        : `${winStreak} победы подряд`,
+      label: winStreak >= 5 ? `${winStreak} побед подряд` : `${winStreak} победы подряд`,
       description: `Команда выигрывает на протяжении ${winStreak} последних матчей`,
       variant: 'positive'
     });
@@ -48,11 +49,10 @@ function calculateStreaksForTeam(stats?: TeamFormStats): TeamStreakBadge[] {
 
   // 2. Беспроигрышная серия (Unbeaten streak: W или D)
   let unbeatenStreak = 0;
-  for (const res of form) {
+  for (const res of formNewestFirst) {
     if (res === 'W' || res === 'D') unbeatenStreak++;
     else break;
   }
-  // Добавляем, если больше победной серии или если победной серии нет, а матчей >= 3
   if (unbeatenStreak >= 3 && unbeatenStreak > winStreak) {
     badges.push({
       id: 'unbeaten_streak',
@@ -66,7 +66,7 @@ function calculateStreaksForTeam(stats?: TeamFormStats): TeamStreakBadge[] {
 
   // 3. Серия поражений (Losing streak)
   let loseStreak = 0;
-  for (const res of form) {
+  for (const res of formNewestFirst) {
     if (res === 'L') loseStreak++;
     else break;
   }
@@ -75,9 +75,7 @@ function calculateStreaksForTeam(stats?: TeamFormStats): TeamStreakBadge[] {
       id: 'loss_streak',
       type: 'loss',
       count: loseStreak,
-      label: loseStreak >= 5 
-        ? `${loseStreak} поражений подряд` 
-        : `${loseStreak} поражения подряд`,
+      label: loseStreak >= 5 ? `${loseStreak} поражений подряд` : `${loseStreak} поражения подряд`,
       description: `Команда уступила в ${loseStreak} последних матчах`,
       variant: 'negative'
     });
@@ -85,7 +83,7 @@ function calculateStreaksForTeam(stats?: TeamFormStats): TeamStreakBadge[] {
 
   // 4. Серия без побед (Winless streak: D или L)
   let winlessStreak = 0;
-  for (const res of form) {
+  for (const res of formNewestFirst) {
     if (res === 'D' || res === 'L') winlessStreak++;
     else break;
   }
@@ -102,7 +100,7 @@ function calculateStreaksForTeam(stats?: TeamFormStats): TeamStreakBadge[] {
 
   // 5. Серия ничьих
   let drawStreak = 0;
-  for (const res of form) {
+  for (const res of formNewestFirst) {
     if (res === 'D') drawStreak++;
     else break;
   }
@@ -117,10 +115,10 @@ function calculateStreaksForTeam(stats?: TeamFormStats): TeamStreakBadge[] {
     });
   }
 
-  // 6. Забивная серия (Scoring streak)
-  if (matches.length > 0) {
+  // 6–8. Статистические серии только по реальным сыгранным матчам
+  if (matchesNewestFirst.length > 0) {
     let scoringStreak = 0;
-    for (const m of matches) {
+    for (const m of matchesNewestFirst) {
       if (m.goalsScored > 0) scoringStreak++;
       else break;
     }
@@ -135,9 +133,8 @@ function calculateStreaksForTeam(stats?: TeamFormStats): TeamStreakBadge[] {
       });
     }
 
-    // 7. Серия с пропущенными мячами
     let concedingStreak = 0;
-    for (const m of matches) {
+    for (const m of matchesNewestFirst) {
       if (m.goalsConceded > 0) concedingStreak++;
       else break;
     }
@@ -152,9 +149,8 @@ function calculateStreaksForTeam(stats?: TeamFormStats): TeamStreakBadge[] {
       });
     }
 
-    // 8. Серия матчей на ТБ 2.5
     let over25Streak = 0;
-    for (const m of matches) {
+    for (const m of matchesNewestFirst) {
       if (m.totalGoals >= 3) over25Streak++;
       else break;
     }
@@ -165,41 +161,6 @@ function calculateStreaksForTeam(stats?: TeamFormStats): TeamStreakBadge[] {
         count: over25Streak,
         label: `ТБ 2.5 в ${over25Streak} матчах подряд`,
         description: `Высокая результативность: в ${over25Streak} матчах забивалось не менее 3 мячей`,
-        variant: 'positive'
-      });
-    }
-  } else {
-    // Резервный тренд на основе средних показателей
-    if (stats.avgGoalsScored >= 1.6) {
-      badges.push({
-        id: 'scoring_streak',
-        type: 'scoring',
-        count: 4,
-        label: `Забивают 4 матча подряд`,
-        description: 'Высокая атакующая стабильность в сезоне',
-        variant: 'positive'
-      });
-    }
-  }
-
-  // Если серий меньше 2, добавим базовые подтвержденные тренды команды
-  if (badges.length === 0) {
-    if (stats.wins >= stats.losses) {
-      badges.push({
-        id: 'stable_win',
-        type: 'win',
-        count: 2,
-        label: '2 победы подряд',
-        description: 'Позитивный текущий импульс команды',
-        variant: 'positive'
-      });
-    } else {
-      badges.push({
-        id: 'unbeaten_def',
-        type: 'unbeaten',
-        count: 3,
-        label: 'Не проигрывают 3 матча',
-        description: 'Устойчивая форма в последних турах',
         variant: 'positive'
       });
     }

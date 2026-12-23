@@ -237,7 +237,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
             <div className="p-2.5 rounded-lg bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60 text-[11px] text-amber-800 dark:text-amber-300 flex items-start gap-2">
               <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
               <span>
-                Обновление устанавливается поверх текущей версии с сохранением данных. Если система сообщит о несовпадении подписи debug-APK, добавьте свой keystore в GitHub Secrets (`ANDROID_KEYSTORE_BASE64`).
+                Обновление устанавливается поверх текущей версии с сохранением данных. Чтобы ключ подписи не сбрасывался даже после пауз более 7 дней, добавьте свой keystore в GitHub Secrets (<code className="font-mono text-[10px]">ANDROID_KEYSTORE_BASE64</code>).
               </span>
             </div>
           )}
