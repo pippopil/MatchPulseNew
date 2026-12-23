@@ -19,6 +19,7 @@ import { FormIndexCard } from './FormIndexCard';
 import { TotalCardsAnalysisCard } from './TotalCardsAnalysisCard';
 import { MarginCalculatorCard } from './MarginCalculatorCard';
 import { XGPossessionHalvesChart } from './XGPossessionHalvesChart';
+import { AdSlot } from './AdSlot';
 import { formatMatchTime } from '../utils/timeFormat';
 import { buildBookmakerComparison } from '../services/bookmakerArbitrageService';
 import { analyzeTotalCorners } from '../services/cornersAnalysisService';
@@ -54,12 +55,16 @@ import {
   Flag,
   Equal,
   ShieldAlert,
-  Calculator
+  Calculator,
+  LayoutDashboard,
+  ChevronRight
 } from 'lucide-react';
 
 type DetailTab =
+  | 'summary'
   | 'intervals'
   | 'first_half'
+  | 'xg'
   | 'corners'
   | 'draw'
   | 'cards'
@@ -68,20 +73,20 @@ type DetailTab =
   | 'live_odds'
   | 'bookmakers'
   | 'heatmap'
+  | 'form'
   | 'lineups'
   | 'streaks'
-  | 'xg'
   | 'h2h'
   | 'recent'
   | 'live';
 
-type DetailTabGroup = 'goals' | 'markets' | 'live' | 'teams' | 'calc';
+type DetailTabGroup = 'overview' | 'markets' | 'live' | 'teams' | 'calc';
 
 const TAB_TO_GROUP: Record<DetailTab, DetailTabGroup> = {
-  intervals: 'goals',
-  first_half: 'goals',
-  xg: 'goals',
-  recent: 'goals',
+  summary: 'overview',
+  intervals: 'overview',
+  first_half: 'overview',
+  xg: 'overview',
   corners: 'markets',
   draw: 'markets',
   cards: 'markets',
@@ -90,6 +95,8 @@ const TAB_TO_GROUP: Record<DetailTab, DetailTabGroup> = {
   heatmap: 'live',
   live_odds: 'live',
   live: 'live',
+  form: 'teams',
+  recent: 'teams',
   h2h: 'teams',
   streaks: 'teams',
   lineups: 'teams',
@@ -111,7 +118,7 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
   onOpenTelegramSettings,
   onClose
 }) => {
-  const [activeTab, setActiveTab] = useState<DetailTab>('intervals');
+  const [activeTab, setActiveTab] = useState<DetailTab>('summary');
   const activeGroup: DetailTabGroup = TAB_TO_GROUP[activeTab];
   const [h2hPushState, setH2hPushState] = useState<{
     status: 'idle' | 'sending' | 'sent' | 'error';
@@ -151,11 +158,11 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
 
   useEffect(() => {
     if (activeTab === 'live_odds' && match.status !== 'live') {
-      setActiveTab('intervals');
+      setActiveTab('summary');
     } else if (activeTab === 'live' && (!match.liveEvents || match.liveEvents.length === 0)) {
-      setActiveTab('intervals');
+      setActiveTab('summary');
     } else if (activeTab === 'bookmakers' && !bookmakerComparison) {
-      setActiveTab('intervals');
+      setActiveTab('summary');
     }
   }, [match.id, match.status, match.liveEvents, bookmakerComparison, activeTab]);
 
@@ -452,16 +459,6 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
           </div>
         )}
 
-        {/* Outcome Probability (П1, X, П2) Pie Chart in Summary Card */}
-        <div className="mt-4">
-          <OutcomeProbabilityPieChart match={match} />
-        </div>
-
-        {/* Graphical 5-Match Form Index for Both Teams */}
-        <div className="mt-4">
-          <FormIndexCard match={match} />
-        </div>
-
         {/* H2H Win-Rate Anomaly Telegram Push Strip */}
         {h2hDominance.isAnomaly && (
           <div className="mt-4 p-3.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/20 border border-amber-300/70 dark:border-amber-800/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -556,10 +553,10 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
           dot?: boolean;
         }> = [
           {
-            id: 'goals',
-            label: 'Голы',
-            icon: <Target className="w-3.5 h-3.5" />,
-            defaultTab: 'intervals',
+            id: 'overview',
+            label: 'Обзор',
+            icon: <LayoutDashboard className="w-3.5 h-3.5" />,
+            defaultTab: 'summary',
             accent: 'bg-emerald-600 text-white shadow-xs'
           },
           {
@@ -582,7 +579,7 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
             id: 'teams',
             label: 'Команды',
             icon: <Users className="w-3.5 h-3.5" />,
-            defaultTab: 'h2h',
+            defaultTab: 'form',
             accent: 'bg-blue-600 text-white shadow-xs',
             dot: h2hDominance.isAnomaly
           },
@@ -605,7 +602,13 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
             activeClass: string;
           }>
         > = {
-          goals: [
+          overview: [
+            {
+              id: 'summary',
+              label: 'Сводка',
+              icon: <LayoutDashboard className="w-3.5 h-3.5" />,
+              activeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-400/70'
+            },
             {
               id: 'intervals',
               label: "Интервалы 15'",
@@ -623,12 +626,6 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
               label: 'xG и моменты',
               icon: <Crosshair className="w-3.5 h-3.5" />,
               activeClass: 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-400/70'
-            },
-            {
-              id: 'recent',
-              label: 'Форма и голы',
-              badge: `${homeMatchesCount + awayMatchesCount}`,
-              activeClass: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-400/70'
             }
           ],
           markets: [
@@ -702,6 +699,18 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
               : [])
           ],
           teams: [
+            {
+              id: 'form',
+              label: 'Форма',
+              icon: <TrendingUp className="w-3.5 h-3.5" />,
+              activeClass: 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-400/70'
+            },
+            {
+              id: 'recent',
+              label: 'Матчи',
+              badge: `${homeMatchesCount + awayMatchesCount}`,
+              activeClass: 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-400/70'
+            },
             {
               id: 'h2h',
               label: 'Очные H2H',
@@ -799,59 +808,111 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
 
       {/* Main Tab Content */}
       <div className="p-3 sm:p-4 md:p-6">
-        {/* 1. INTERVALS TAB */}
-        {activeTab === 'intervals' && (
-          <div className="space-y-6">
-            {/* Live Expected Goals (xG) & Realization Tracker for Live Matches */}
-            {match.status === 'live' && <LiveExpectedGoalsCard match={match} />}
+        <AdSlot slotId="match_detail_top" className="mb-4" />
 
-            {/* Interactive xG vs Possession by Halves Chart */}
-            {match.status === 'live' && <XGPossessionHalvesChart match={match} />}
-
-            {/* Dedicated First-Half Goal Probability Analysis */}
-            <FirstHalfGoalAnalysisCard match={match} />
-
-            <GoalIntervalChart match={match} />
-
-            {/* D3.js Odds Movement & 15-Minute Ball Possession Chart */}
-            <MatchDynamicsD3Chart match={match} />
-
-            {/* D3.js Attack Intensity Heatmap for Both Teams */}
-            <AttackIntensityHeatmapD3 match={match} />
-
-            {/* Multi-Bookmaker Odds Comparison & Arbitrage Finder */}
-            {bookmakerComparison && <BookmakerOddsComparisonCard match={match} />}
-
-            {/* Expected Goals (xG) 5-Match Comparison with Circular Indicators */}
-            <ExpectedGoalsComparisonCard match={match} />
-
-            {/* Recent 5 Matches Goals Horizontal Histogram Comparison */}
-            <RecentGoalsComparisonCard match={match} />
-
-            {/* Team Streaks and Trends Card */}
-            <TeamStreaksCard match={match} />
+        {/* 0. SUMMARY TAB (Compact Overview) */}
+        {activeTab === 'summary' && (
+          <div className="space-y-4">
+            <OutcomeProbabilityPieChart match={match} />
 
             {/* Analytical forecast card */}
-            <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-lg">
+            <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-xl">
               <div className="flex items-start gap-3">
                 <AlertCircle className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                <div>
+                <div className="min-w-0">
                   <h5 className="text-sm font-bold text-neutral-900 dark:text-neutral-100">
                     Предматчевый вердикт по голам
                   </h5>
                   <p className="mt-1 text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">
                     {metrics.forecastNote}
                   </p>
-                  <div className="mt-3 flex flex-wrap gap-4 text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-300">
-                    <span>Гол в 1-м тайме: <strong className="text-neutral-900 dark:text-white">{metrics.firstHalfGoalProb}%</strong></span>
-                    <span>·</span>
-                    <span>Гол во 2-м тайме: <strong className="text-neutral-900 dark:text-white">{metrics.secondHalfGoalProb}%</strong></span>
-                    <span>·</span>
-                    <span>Тотал больше 2.5: <strong className="text-neutral-900 dark:text-white">{metrics.predTotalOver25}%</strong></span>
+                  <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5 text-xs font-mono tabular-nums text-neutral-600 dark:text-neutral-300">
+                    <span>1-й тайм: <strong className="text-neutral-900 dark:text-white">{metrics.firstHalfGoalProb}%</strong></span>
+                    <span>2-й тайм: <strong className="text-neutral-900 dark:text-white">{metrics.secondHalfGoalProb}%</strong></span>
+                    <span>ТБ 2.5: <strong className="text-neutral-900 dark:text-white">{metrics.predTotalOver25}%</strong></span>
+                    <span>ОЗ (BTTS): <strong className="text-neutral-900 dark:text-white">{metrics.predBTTS}%</strong></span>
                   </div>
                 </div>
               </div>
             </div>
+
+            {/* Quick Navigation to Detailed Sections */}
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setActiveTab('intervals')}
+                className="p-3 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-800/40 hover:border-emerald-400/70 dark:hover:border-emerald-600/70 text-left transition-colors group"
+              >
+                <div className="flex items-center justify-between text-xs font-bold text-neutral-900 dark:text-white">
+                  <span className="flex items-center gap-1.5">
+                    <Target className="w-3.5 h-3.5 text-emerald-500" />
+                    Интервалы 15'
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 text-neutral-400 group-hover:text-emerald-500 transition-colors" />
+                </div>
+                <div className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+                  Пики голов · {totalSampleMatches} матчей
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('first_half')}
+                className="p-3 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-800/40 hover:border-amber-400/70 dark:hover:border-amber-600/70 text-left transition-colors group"
+              >
+                <div className="flex items-center justify-between text-xs font-bold text-neutral-900 dark:text-white">
+                  <span className="flex items-center gap-1.5">
+                    <Timer className="w-3.5 h-3.5 text-amber-500" />
+                    1-й тайм
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 text-neutral-400 group-hover:text-amber-500 transition-colors" />
+                </div>
+                <div className="mt-1 text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
+                  Вероятность: {metrics.firstHalfGoalProb}%
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('xg')}
+                className="p-3 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-800/40 hover:border-indigo-400/70 dark:hover:border-indigo-600/70 text-left transition-colors group"
+              >
+                <div className="flex items-center justify-between text-xs font-bold text-neutral-900 dark:text-white">
+                  <span className="flex items-center gap-1.5">
+                    <Crosshair className="w-3.5 h-3.5 text-indigo-500" />
+                    {match.status === 'live' ? 'Live xG' : 'Ожидаемые голы'}
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 text-neutral-400 group-hover:text-indigo-500 transition-colors" />
+                </div>
+                <div className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+                  {match.status === 'live' ? 'Моменты и владение' : 'xG и сравнение'}
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('h2h')}
+                className="p-3 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-800/40 hover:border-blue-400/70 dark:hover:border-blue-600/70 text-left transition-colors group"
+              >
+                <div className="flex items-center justify-between text-xs font-bold text-neutral-900 dark:text-white">
+                  <span className="flex items-center gap-1.5">
+                    <Trophy className="w-3.5 h-3.5 text-blue-500" />
+                    Очные H2H
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5 text-neutral-400 group-hover:text-blue-500 transition-colors" />
+                </div>
+                <div className="mt-1 text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
+                  {h2h.homeWins}В · {h2h.draws}Н · {h2h.awayWins}П
+                </div>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 1. INTERVALS TAB */}
+        {activeTab === 'intervals' && (
+          <div className="space-y-6">
+            <GoalIntervalChart match={match} />
           </div>
         )}
 
@@ -927,12 +988,19 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
           </div>
         )}
 
+        {/* 3B. FORM TAB (5-MATCH FORM INDEX, RECENT GOALS, xG) */}
+        {activeTab === 'form' && (
+          <div className="space-y-6">
+            <FormIndexCard match={match} />
+            <RecentGoalsComparisonCard match={match} />
+            <ExpectedGoalsComparisonCard match={match} />
+          </div>
+        )}
+
         {/* 4. STREAKS TAB (TEAM TRENDS) */}
         {activeTab === 'streaks' && (
           <div className="space-y-6">
             <TeamStreaksCard match={match} />
-            <ExpectedGoalsComparisonCard match={match} />
-            <RecentGoalsComparisonCard match={match} />
           </div>
         )}
 
@@ -940,10 +1008,11 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
         {activeTab === 'xg' && (
           <div className="space-y-6">
             <LiveExpectedGoalsCard match={match} />
-            <XGPossessionHalvesChart match={match} />
-            <ExpectedGoalsComparisonCard match={match} />
-            <RecentGoalsComparisonCard match={match} />
-            <TeamStreaksCard match={match} />
+            {match.status === 'live' ? (
+              <XGPossessionHalvesChart match={match} />
+            ) : (
+              <ExpectedGoalsComparisonCard match={match} />
+            )}
           </div>
         )}
 
@@ -1116,12 +1185,9 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
           </div>
         )}
 
-        {/* 6. RECENT FORM TAB */}
+        {/* 6. RECENT MATCHES TAB */}
         {activeTab === 'recent' && (
           <div className="space-y-6">
-            <ExpectedGoalsComparisonCard match={match} />
-            <RecentGoalsComparisonCard match={match} />
-            <TeamStreaksCard match={match} />
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {/* Home Team Recent Form */}
               <div className="space-y-4">
@@ -1264,7 +1330,13 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
                     </span>
                     <div>
                       <span className="font-bold text-neutral-900 dark:text-white mr-2">
-                        {ev.type === 'goal' ? '⚽ ГОЛ!' : '🟨 Желтая карточка'}
+                        {ev.type === 'goal'
+                          ? '⚽ ГОЛ!'
+                          : ev.type === 'penalty'
+                          ? '🎯 Пенальти'
+                          : ev.type === 'red_card'
+                          ? '🟥 Красная карточка'
+                          : '🟨 Желтая карточка'}
                       </span>
                       <span className="text-neutral-700 dark:text-neutral-300">
                         {ev.player} ({ev.team === 'home' ? match.homeTeam : match.awayTeam})
@@ -1281,6 +1353,8 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
             </div>
           </div>
         )}
+
+        <AdSlot slotId="match_detail_bottom" className="mt-5" />
       </div>
     </div>
   );

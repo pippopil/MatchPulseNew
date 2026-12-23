@@ -22,6 +22,7 @@ import { TelegramSettingsModal } from './components/TelegramSettingsModal';
 import { LiveGoalRadarBanner } from './components/LiveGoalRadarBanner';
 import { SignalTrackerPanel } from './components/SignalTrackerPanel';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { AdSlot } from './components/AdSlot';
 import { evaluateLiveGoalSignal } from './services/liveGoalSignalService';
 import {
   getTrackedSignals,
@@ -572,6 +573,8 @@ export default function App() {
             filteredCount={filteredMatches.length}
           />
 
+          <AdSlot slotId="header_banner" />
+
           {/* Real-Time Live Goal Brewing & 1st-Half 0:0 Radar */}
           <LiveGoalRadarBanner
             matches={matches}
@@ -589,6 +592,8 @@ export default function App() {
               }))
             }
           />
+
+          <AdSlot slotId="radar_inline" />
 
           {/* Automatic Signal Hit-Rate Backtest Panel */}
           <SignalTrackerPanel
@@ -639,6 +644,8 @@ export default function App() {
               onResetFilters={resetAllFilters}
             />
           </div>
+
+          <AdSlot slotId="match_list_feed" />
         </div>
 
         {/* ================= MOBILE TABBED LAYOUT (< lg) ================= */}
@@ -674,6 +681,8 @@ export default function App() {
                 filteredCount={filteredMatches.length}
               />
 
+              <AdSlot slotId="header_banner" />
+
               <MatchList
                 matches={filteredMatches}
                 selectedMatchId={selectedMatchId}
@@ -684,6 +693,8 @@ export default function App() {
                 }}
                 onResetFilters={resetAllFilters}
               />
+
+              <AdSlot slotId="match_list_feed" />
             </>
           )}
 
@@ -751,6 +762,8 @@ export default function App() {
                   </button>
                 </div>
               )}
+
+              <AdSlot slotId="radar_inline" />
 
               <SignalTrackerPanel
                 records={signalRecords}
@@ -1036,6 +1049,8 @@ export default function App() {
                 </div>
               </div>
 
+              <AdSlot slotId="settings_promo" />
+
               <p className="text-[11px] text-center text-neutral-500 px-2 pt-1">
                 MatchPulse v{appInfo.version}{appInfo.build > 0 ? ` (#${appInfo.build})` : ''} · {isNative ? 'Android' : appInfo.platform === 'windows-exe' ? 'Windows EXE' : 'Web / Mobile'} · Анализ 15-мин интервалов и H2H
               </p>
@@ -1196,6 +1211,11 @@ export default function App() {
 
       {/* Offline Connectivity Banner */}
       <OfflineIndicator />
+
+      <AdSlot
+        slotId="settings_promo"
+        className="hidden lg:block max-w-[1440px] mx-auto px-4 md:px-6 mt-6"
+      />
 
       {/* Footer (desktop only; mobile uses bottom navigation) */}
       <footer className="hidden lg:block mt-16 border-t border-neutral-200 dark:border-neutral-800 py-6 safe-area-bottom text-center text-xs text-neutral-500 px-4">
