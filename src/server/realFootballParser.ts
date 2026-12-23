@@ -615,11 +615,36 @@ export async function parseFlashscoreFeed(): Promise<MatchAnalysis[]> {
           ? 0
           : undefined;
 
-        const htHomeRaw = fields['BC'] ?? fields['AS'];
-        const htAwayRaw = fields['BD'] ?? fields['AT'];
-        const halfTimeScore = (htHomeRaw !== undefined && htHomeRaw !== '' && htAwayRaw !== undefined && htAwayRaw !== '')
-          ? `${htHomeRaw}:${htAwayRaw}`
-          : undefined;
+        // В протоколе FlashScore index feed (f_1_0_2 / f_1_0_3):
+        //   AG/AH = текущий/итоговый счёт (Home:Away)
+        //   BC/BD = счёт 2-го тайма (НЕ 1-го!), AS = код победителя (0/1/2), AT/AU = копия итогового счёта
+        const isExtraOrPenScore = ['6', '7', '8', '10', '11', '42', '43', '46'].includes(ac);
+        const baRaw = fields['BA'];
+        const bbRaw = fields['BB'];
+        const bcRaw = fields['BC'];
+        const bdRaw = fields['BD'];
+        let halfTimeScore: string | undefined;
+        if (
+          baRaw !== undefined && baRaw !== '' && bbRaw !== undefined && bbRaw !== '' &&
+          !Number.isNaN(Number(baRaw)) && !Number.isNaN(Number(bbRaw)) &&
+          homeScore !== undefined && awayScore !== undefined &&
+          Number(baRaw) <= homeScore && Number(bbRaw) <= awayScore
+        ) {
+          halfTimeScore = `${baRaw}:${bbRaw}`;
+        } else if (
+          !isExtraOrPenScore &&
+          bcRaw !== undefined && bcRaw !== '' && bdRaw !== undefined && bdRaw !== '' &&
+          !Number.isNaN(Number(bcRaw)) && !Number.isNaN(Number(bdRaw)) &&
+          homeScore !== undefined && awayScore !== undefined &&
+          Number(bcRaw) <= homeScore && Number(bdRaw) <= awayScore
+        ) {
+          halfTimeScore = `${homeScore - Number(bcRaw)}:${awayScore - Number(bdRaw)}`;
+        } else if (
+          isLive && ['12', '38', '17', '18'].includes(ac) &&
+          homeScore !== undefined && awayScore !== undefined
+        ) {
+          halfTimeScore = `${homeScore}:${awayScore}`;
+        }
 
         let liveMinute: number | undefined;
         let livePeriod: string | undefined;

@@ -359,8 +359,14 @@ interface FlashscoreIndexEntry {
   halfTimeScore?: string;
 }
 
+interface FlashscoreEventsBundle {
+  events: MatchLiveEvent[];
+  halfTimeScore?: string;
+  currentScore?: { home: number; away: number };
+}
+
 let fsIndexCache: { time: number; entries: FlashscoreIndexEntry[] } | null = null;
-const FS_INDEX_TTL_MS = 2 * 60 * 1000;
+const FS_INDEX_TTL_MS = 60 * 1000;
 
 const h2hFormCache = new Map<string, { time: number; data: RealFormAndH2H | null }>();
 const H2H_FORM_TTL_MS = 30 * 60 * 1000; // 30 minutes
@@ -368,7 +374,7 @@ const H2H_FORM_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const fsLiveStatsCache = new Map<string, { time: number; data: LiveMatchStats | null }>();
 const FS_LIVE_STATS_TTL_MS = 25 * 1000; // 25 seconds
 
-const fsEventsCache = new Map<string, { time: number; data: { events: MatchLiveEvent[]; halfTimeScore?: string } | null }>();
+const fsEventsCache = new Map<string, { time: number; data: FlashscoreEventsBundle | null }>();
 const FS_EVENTS_TTL_MS = 25 * 1000;
 
 function readFsField(chunk: string, key: string): string {
@@ -381,6 +387,65 @@ function readFsField(chunk: string, key: string): string {
   const start = idx + key.length + 1;
   const end = chunk.indexOf('¬', start);
   return end === -1 ? chunk.slice(start) : chunk.slice(start, end);
+}
+
+function parseHalfTimeTuple(ht?: string): [number, number] | null {
+  if (!ht) return null;
+  const m = ht.match(/^(\d+)\s*:\s*(\d+)$/);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2])];
+}
+
+function reconcileScoreAndHalfTime(
+  match: MatchAnalysis,
+  evCurrentScore?: { home: number; away: number },
+  fsEntry?: FlashscoreIndexEntry | null
+): void {
+  const isFlashscore = match.sourceType === 'flashscore';
+  const curH = match.homeScore;
+  const curA = match.awayScore;
+  const curSum = (curH ?? 0) + (curA ?? 0);
+
+  if (evCurrentScore && (match.status === 'live' || match.status === 'finished')) {
+    const evSum = evCurrentScore.home + evCurrentScore.away;
+    if (curH === undefined || curA === undefined || isFlashscore || evSum >= curSum) {
+      match.homeScore = evCurrentScore.home;
+      match.awayScore = evCurrentScore.away;
+    }
+  } else if (
+    fsEntry &&
+    fsEntry.homeScore !== undefined &&
+    fsEntry.awayScore !== undefined &&
+    (match.status === 'live' || match.status === 'finished')
+  ) {
+    const fsSum = fsEntry.homeScore + fsEntry.awayScore;
+    if (curH === undefined || curA === undefined || (isFlashscore && fsSum > curSum)) {
+      match.homeScore = fsEntry.homeScore;
+      match.awayScore = fsEntry.awayScore;
+    }
+  }
+
+  // Final invariant: 1st-half score can NEVER exceed total match score
+  const ht = parseHalfTimeTuple(match.halfTimeScore);
+  if (ht && match.homeScore !== undefined && match.awayScore !== undefined) {
+    if (ht[0] > match.homeScore || ht[1] > match.awayScore) {
+      if (evCurrentScore && evCurrentScore.home >= ht[0] && evCurrentScore.away >= ht[1]) {
+        match.homeScore = evCurrentScore.home;
+        match.awayScore = evCurrentScore.away;
+      } else if (
+        fsEntry &&
+        fsEntry.homeScore !== undefined &&
+        fsEntry.awayScore !== undefined &&
+        fsEntry.homeScore >= ht[0] &&
+        fsEntry.awayScore >= ht[1]
+      ) {
+        match.homeScore = fsEntry.homeScore;
+        match.awayScore = fsEntry.awayScore;
+      } else {
+        match.halfTimeScore = undefined;
+      }
+    }
+  }
 }
 
 function parseFsIndexFeed(raw: string): FlashscoreIndexEntry[] {
@@ -396,16 +461,53 @@ function parseFsIndexFeed(raw: string): FlashscoreIndexEntry[] {
     if (!home || !away) continue;
     const startTs = Number(readFsField(chunk, 'AD') || 0);
     const ab = readFsField(chunk, 'AB');
+    const ac = readFsField(chunk, 'AC');
     const agStr = readFsField(chunk, 'AG');
     const ahStr = readFsField(chunk, 'AH');
-    const baStr = readFsField(chunk, 'BA');
-    const bbStr = readFsField(chunk, 'BB');
     const homeScore = agStr !== '' && !Number.isNaN(Number(agStr)) ? Number(agStr) : undefined;
     const awayScore = ahStr !== '' && !Number.isNaN(Number(ahStr)) ? Number(ahStr) : undefined;
-    const halfTimeScore =
-      baStr !== '' && bbStr !== '' && !Number.isNaN(Number(baStr)) && !Number.isNaN(Number(bbStr))
-        ? `${baStr}:${bbStr}`
-        : undefined;
+
+    // Flashscore index feed protocol:
+    // AG/AH = current/final score; BC/BD = 2nd-half score; AS = winner code (0/1/2); AT/AU = full-time copy.
+    const isExtraOrPen = ['6', '7', '8', '10', '11', '42', '43', '46'].includes(ac);
+    const baStr = readFsField(chunk, 'BA');
+    const bbStr = readFsField(chunk, 'BB');
+    const bcStr = readFsField(chunk, 'BC');
+    const bdStr = readFsField(chunk, 'BD');
+
+    let halfTimeScore: string | undefined;
+    if (
+      baStr !== '' &&
+      bbStr !== '' &&
+      !Number.isNaN(Number(baStr)) &&
+      !Number.isNaN(Number(bbStr)) &&
+      homeScore !== undefined &&
+      awayScore !== undefined &&
+      Number(baStr) <= homeScore &&
+      Number(bbStr) <= awayScore
+    ) {
+      halfTimeScore = `${baStr}:${bbStr}`;
+    } else if (
+      !isExtraOrPen &&
+      bcStr !== '' &&
+      bdStr !== '' &&
+      !Number.isNaN(Number(bcStr)) &&
+      !Number.isNaN(Number(bdStr)) &&
+      homeScore !== undefined &&
+      awayScore !== undefined &&
+      Number(bcStr) <= homeScore &&
+      Number(bdStr) <= awayScore
+    ) {
+      halfTimeScore = `${homeScore - Number(bcStr)}:${awayScore - Number(bdStr)}`;
+    } else if (
+      ab === '2' &&
+      ['12', '38', '17', '18'].includes(ac) &&
+      homeScore !== undefined &&
+      awayScore !== undefined
+    ) {
+      halfTimeScore = `${homeScore}:${awayScore}`;
+    }
+
     entries.push({ id, home, away, startTs, ab, homeScore, awayScore, halfTimeScore });
   }
   return entries;
@@ -922,7 +1024,7 @@ export async function fetchFlashscoreRealLiveStats(fsId: string): Promise<LiveMa
 
 export async function fetchFlashscoreRealEvents(
   fsId: string
-): Promise<{ events: MatchLiveEvent[]; halfTimeScore?: string } | null> {
+): Promise<FlashscoreEventsBundle | null> {
   if (!fsId) return null;
   const now = Date.now();
   const cached = fsEventsCache.get(fsId);
@@ -941,17 +1043,33 @@ export async function fetchFlashscoreRealEvents(
   }
 
   let halfTimeScore: string | undefined;
+  let totalHome = 0;
+  let totalAway = 0;
+  let hasPeriodScore = false;
   const events: MatchLiveEvent[] = [];
 
   const halfBlocks = txt.split(/(?:^|~)AC÷/).slice(1);
   for (const hb of halfBlocks) {
     const endTitle = hb.indexOf('¬');
     const halfTitle = (endTitle === -1 ? hb : hb.slice(0, endTitle)).toLowerCase();
-    if (halfTitle.includes('1st half')) {
-      const ih = readFsField(hb, 'IH');
-      const ig = readFsField(hb, 'IG');
-      if (ih !== '' && ig !== '' && !Number.isNaN(Number(ih)) && !Number.isNaN(Number(ig))) {
-        halfTimeScore = `${ih}:${ig}`;
+    // Flashscore df_sui_1_ protocol: IG = HOME goals in period, IH = AWAY goals in period
+    const igRaw = readFsField(hb, 'IG');
+    const ihRaw = readFsField(hb, 'IH');
+    const hasIgIh = igRaw !== '' && ihRaw !== '' && !Number.isNaN(Number(igRaw)) && !Number.isNaN(Number(ihRaw));
+    if (hasIgIh) {
+      const pHome = Number(igRaw);
+      const pAway = Number(ihRaw);
+      if (halfTitle.includes('1st half')) {
+        halfTimeScore = `${pHome}:${pAway}`;
+      }
+      // Sum 1st Half + 2nd Half + Extra Time (exclude Penalties shootout)
+      if (
+        (halfTitle.includes('1st half') || halfTitle.includes('2nd half') || halfTitle.includes('extra time')) &&
+        !halfTitle.includes('penalt')
+      ) {
+        totalHome += pHome;
+        totalAway += pAway;
+        hasPeriodScore = true;
       }
     }
 
@@ -1014,7 +1132,11 @@ export async function fetchFlashscoreRealEvents(
   }
 
   events.sort((a, b) => a.minute - b.minute);
-  const res = { events, halfTimeScore };
+  const res: FlashscoreEventsBundle = {
+    events,
+    halfTimeScore,
+    currentScore: hasPeriodScore ? { home: totalHome, away: totalAway } : undefined
+  };
   fsEventsCache.set(fsId, { time: now, data: res });
   return res;
 }
@@ -1318,6 +1440,8 @@ export async function enrichSingleMatch(inputMatch: MatchAnalysis): Promise<Matc
       match.halfTimeScore = fsEntry.halfTimeScore;
     }
 
+    reconcileScoreAndHalfTime(match, evBundle?.currentScore, fsEntry);
+
     // Sync accurate red/yellow cards from live events if stats missing card counts
     if (match.liveEvents && match.liveEvents.length > 0) {
       const hRed = match.liveEvents.filter((e) => e.type === 'red_card' && e.team === 'home').length;
@@ -1390,7 +1514,7 @@ export async function enrichMatchesBatch(
   const now = Date.now();
 
   // First, apply cached real form/H2H/stats/events synchronously to ALL matches if available
-  const liveCandidates: Array<{ match: MatchAnalysis; fsId: string }> = [];
+  const liveCandidates: Array<{ match: MatchAnalysis; fsId: string; entry: FlashscoreIndexEntry }> = [];
   const formCandidates: Array<{ match: MatchAnalysis; fsId: string }> = [];
 
   // Resolve Flashscore IDs for all live matches + top upcoming matches in memory (fast index lookup)
@@ -1460,7 +1584,7 @@ export async function enrichMatchesBatch(
       if (cachedSt && now - cachedSt.time < FS_LIVE_STATS_TTL_MS && cachedSt.data) {
         m.liveStats = cachedSt.data;
       } else if (liveCandidates.length < maxLiveStats) {
-        liveCandidates.push({ match: m, fsId: entry.id });
+        liveCandidates.push({ match: m, fsId: entry.id, entry });
       }
       const cachedEv = fsEventsCache.get(entry.id);
       if (cachedEv && now - cachedEv.time < FS_EVENTS_TTL_MS && cachedEv.data) {
@@ -1469,13 +1593,16 @@ export async function enrichMatchesBatch(
           m.liveEvents = cachedEv.data.events;
           m.isRealEvents = true;
         }
+        reconcileScoreAndHalfTime(m, cachedEv.data.currentScore, entry);
+      } else {
+        reconcileScoreAndHalfTime(m, undefined, entry);
       }
     }
   }
 
   // Fetch live stats + events for live candidates in parallel (keeps Live Radar accurate!)
   await Promise.all(
-    liveCandidates.map(async ({ match, fsId }) => {
+    liveCandidates.map(async ({ match, fsId, entry }) => {
       const [st, ev] = await Promise.all([
         fetchFlashscoreRealLiveStats(fsId),
         fetchFlashscoreRealEvents(fsId)
@@ -1489,6 +1616,7 @@ export async function enrichMatchesBatch(
           match.liveEvents = ev.events;
           match.isRealEvents = true;
         }
+        reconcileScoreAndHalfTime(match, ev.currentScore, entry);
       }
     })
   );

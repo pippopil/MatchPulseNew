@@ -235,6 +235,14 @@ export default function App() {
     return incoming.map((m) => {
       const cached = enrichedCacheRef.current.get(m.id)?.data;
       if (!cached) return m;
+      const candidateHt = m.halfTimeScore || cached.halfTimeScore;
+      let safeHalfTimeScore = candidateHt;
+      if (candidateHt && m.homeScore !== undefined && m.awayScore !== undefined) {
+        const htMatch = candidateHt.match(/^(\d+)\s*:\s*(\d+)$/);
+        if (htMatch && (Number(htMatch[1]) > m.homeScore || Number(htMatch[2]) > m.awayScore)) {
+          safeHalfTimeScore = m.halfTimeScore || undefined;
+        }
+      }
       return {
         ...m,
         homeTeamStats: m.homeTeamStats?.isReal ? m.homeTeamStats : cached.homeTeamStats?.isReal ? cached.homeTeamStats : m.homeTeamStats,
@@ -244,7 +252,7 @@ export default function App() {
         isRealH2H: Boolean(m.isRealH2H || cached.isRealH2H),
         isRealEvents: Boolean(m.isRealEvents || cached.isRealEvents),
         statsSource: m.statsSource || cached.statsSource,
-        halfTimeScore: m.halfTimeScore || cached.halfTimeScore,
+        halfTimeScore: safeHalfTimeScore,
         liveEvents: m.liveEvents && m.liveEvents.length > 0 ? m.liveEvents : cached.liveEvents,
         liveStats: m.liveStats?.isReal ? m.liveStats : cached.liveStats?.isReal ? cached.liveStats : m.liveStats,
         externalIds: { ...(cached.externalIds || {}), ...(m.externalIds || {}) },
