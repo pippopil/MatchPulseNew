@@ -1,7 +1,7 @@
 node_modules/
+dist/
 build/
 build-win/
-MatchPulse.exe
 bin/
 coverage/
 .DS_Store
@@ -9,3 +9,16 @@ coverage/
 .env*
 !.env.example
 .aistudio/
+
+# Generated runtime & release artifacts (built in GitHub Actions)
+MatchPulse.exe
+MatchPulse.bat
+start_windows.bat
+Запуск_MatchPulse.bat
+server.js
+src/server/embeddedAssets.ts
+android/app/src/main/assets/public/
+
+# Chat screenshot attachments (not part of app bundle)
+public/assets/aistudio/
+

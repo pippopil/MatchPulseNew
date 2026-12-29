@@ -6,6 +6,7 @@ import { exec } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseLiveAndUpcomingFootballMatches } from './src/server/realFootballParser';
 import { enrichSingleMatch } from './src/server/realMatchEnricher';
+import { matchDetailsRequestSchema, telegramSendRequestSchema } from './src/server/fetchResilience';
 import { DataSourceType } from './src/types/football';
 import { EMBEDDED_FILES, EmbeddedAsset } from './src/server/embeddedAssets';
 
@@ -193,13 +194,13 @@ const server = http.createServer(async (req, res) => {
     });
     req.on('end', async () => {
       try {
-        const parsed = JSON.parse(body || '{}');
-        if (!parsed || typeof parsed.id !== 'string' || typeof parsed.homeTeam !== 'string' || typeof parsed.awayTeam !== 'string') {
+        const parsed = matchDetailsRequestSchema.safeParse(JSON.parse(body || '{}'));
+        if (!parsed.success) {
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ error: 'Invalid match payload' }));
+          res.end(JSON.stringify({ error: 'Invalid match payload', issues: parsed.error.issues.slice(0, 5) }));
           return;
         }
-        const enriched = await enrichSingleMatch(parsed);
+        const enriched = await enrichSingleMatch(parsed.data as any);
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-cache, no-store, must-revalidate'
@@ -217,15 +218,18 @@ const server = http.createServer(async (req, res) => {
   // 2. API endpoint: /api/telegram/send
   if (reqUrl.pathname === '/api/telegram/send' && req.method === 'POST') {
     let body = '';
-    req.on('data', (chunk) => { body += chunk; });
+    req.on('data', (chunk) => {
+      if (body.length < 64 * 1024) body += chunk;
+    });
     req.on('end', async () => {
       try {
-        const { token, chatId, text } = JSON.parse(body || '{}');
-        if (!token || !chatId || !text) {
+        const parsed = telegramSendRequestSchema.safeParse(JSON.parse(body || '{}'));
+        if (!parsed.success) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ ok: false, description: 'Missing token, chatId, or text' }));
+          res.end(JSON.stringify({ ok: false, description: 'Invalid token, chatId, or text' }));
           return;
         }
+        const { token, chatId, text } = parsed.data;
 
         const telegramRes = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
           method: 'POST',

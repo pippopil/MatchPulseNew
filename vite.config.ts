@@ -7,6 +7,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 import { parseLiveAndUpcomingFootballMatches } from './src/server/realFootballParser';
 import { enrichSingleMatch } from './src/server/realMatchEnricher';
+import { matchDetailsRequestSchema, telegramSendRequestSchema } from './src/server/fetchResilience';
 
 export default defineConfig(() => {
   const appVersion = (process.env.VITE_APP_VERSION || '1.0.0').replace(/^v/, '');
@@ -132,14 +133,14 @@ export default defineConfig(() => {
             });
             req.on('end', async () => {
               try {
-                const parsed = JSON.parse(body || '{}');
-                if (!parsed || typeof parsed.id !== 'string' || typeof parsed.homeTeam !== 'string' || typeof parsed.awayTeam !== 'string') {
+                const parsed = matchDetailsRequestSchema.safeParse(JSON.parse(body || '{}'));
+                if (!parsed.success) {
                   res.statusCode = 400;
                   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-                  res.end(JSON.stringify({ error: 'Invalid match payload' }));
+                  res.end(JSON.stringify({ error: 'Invalid match payload', issues: parsed.error.issues.slice(0, 5) }));
                   return;
                 }
-                const enriched = await enrichSingleMatch(parsed);
+                const enriched = await enrichSingleMatch(parsed.data as any);
                 res.setHeader('Content-Type', 'application/json; charset=utf-8');
                 res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
                 res.end(JSON.stringify(enriched));
@@ -158,10 +159,19 @@ export default defineConfig(() => {
               return;
             }
             let body = '';
-            req.on('data', chunk => { body += chunk; });
+            req.on('data', chunk => {
+              if (body.length < 64 * 1024) body += chunk;
+            });
             req.on('end', async () => {
               try {
-                const { token, chatId, text } = JSON.parse(body || '{}');
+                const parsed = telegramSendRequestSchema.safeParse(JSON.parse(body || '{}'));
+                if (!parsed.success) {
+                  res.statusCode = 400;
+                  res.setHeader('Content-Type', 'application/json');
+                  res.end(JSON.stringify({ ok: false, description: 'Invalid token, chatId, or text' }));
+                  return;
+                }
+                const { token, chatId, text } = parsed.data;
                 const tgRes = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
@@ -210,8 +220,38 @@ export default defineConfig(() => {
             res.end(fileBuf);
           });
         }
-      }
+      },
+      {
+        name: 'exclude-aistudio-assets',
+        closeBundle() {
+          const outAiDir = path.resolve(__dirname, 'dist', 'assets', 'aistudio');
+          if (fs.existsSync(outAiDir)) {
+            fs.rmSync(outAiDir, { recursive: true, force: true });
+          }
+        },
+      },
     ],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('/node_modules/d3') || id.includes('\\node_modules\\d3')) return 'vendor-d3';
+            if (id.includes('/node_modules/recharts') || id.includes('\\node_modules\\recharts')) return 'vendor-recharts';
+            if (id.includes('/node_modules/motion') || id.includes('/node_modules/framer-motion')) return 'vendor-motion';
+            if (id.includes('/node_modules/lucide-react')) return 'vendor-icons';
+            if (
+              id.includes('/node_modules/react/') ||
+              id.includes('/node_modules/react-dom/') ||
+              id.includes('/node_modules/scheduler/')
+            ) {
+              return 'vendor-react';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

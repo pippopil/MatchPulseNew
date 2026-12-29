@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import { MatchAnalysis, FilterState, TelegramConfig, SignalRecord } from './types/football';
 import { 
   getInitialMatchData, 
@@ -17,8 +17,13 @@ import {
 import { Header } from './components/Header';
 import { FilterBar } from './components/FilterBar';
 import { MatchList } from './components/MatchList';
-import { MatchDetail } from './components/MatchDetail';
-import { TelegramSettingsModal } from './components/TelegramSettingsModal';
+
+const MatchDetail = lazy(() =>
+  import('./components/MatchDetail').then((m) => ({ default: m.MatchDetail }))
+);
+const TelegramSettingsModal = lazy(() =>
+  import('./components/TelegramSettingsModal').then((m) => ({ default: m.TelegramSettingsModal }))
+);
 import { LiveGoalRadarBanner } from './components/LiveGoalRadarBanner';
 import { SignalTrackerPanel } from './components/SignalTrackerPanel';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -36,7 +41,10 @@ import {
   syncNativeStatusBar
 } from './utils/platform';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { UpdateModal } from './components/UpdateModal';
+
+const UpdateModal = lazy(() =>
+  import('./components/UpdateModal').then((m) => ({ default: m.UpdateModal }))
+);
 import {
   LocalAppInfo,
   UpdateCheckResult,
@@ -687,12 +695,18 @@ export default function App() {
                 </span>
               </div>
 
-              <MatchDetail
-                match={selectedMatch}
-                telegramConfig={telegramConfig}
-                lastH2HAlertKey={lastH2HAlertKey}
-                onOpenTelegramSettings={() => setIsTelegramModalOpen(true)}
-              />
+              <Suspense
+                fallback={
+                  <div className="h-72 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 animate-pulse" />
+                }
+              >
+                <MatchDetail
+                  match={selectedMatch}
+                  telegramConfig={telegramConfig}
+                  lastH2HAlertKey={lastH2HAlertKey}
+                  onOpenTelegramSettings={() => setIsTelegramModalOpen(true)}
+                />
+              </Suspense>
             </div>
           )}
 
@@ -868,12 +882,18 @@ export default function App() {
               </div>
 
               {selectedMatch ? (
-                <MatchDetail
-                  match={selectedMatch}
-                  telegramConfig={telegramConfig}
-                  lastH2HAlertKey={lastH2HAlertKey}
-                  onOpenTelegramSettings={() => setIsTelegramModalOpen(true)}
-                />
+                <Suspense
+                  fallback={
+                    <div className="h-72 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 animate-pulse" />
+                  }
+                >
+                  <MatchDetail
+                    match={selectedMatch}
+                    telegramConfig={telegramConfig}
+                    lastH2HAlertKey={lastH2HAlertKey}
+                    onOpenTelegramSettings={() => setIsTelegramModalOpen(true)}
+                  />
+                </Suspense>
               ) : (
                 <div className="p-8 rounded-xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 text-center space-y-2">
                   <BarChart2 className="w-8 h-8 text-neutral-300 dark:text-neutral-700 mx-auto" />
@@ -1261,26 +1281,34 @@ export default function App() {
       )}
 
       {/* Telegram Configuration Modal */}
-      <TelegramSettingsModal
-        isOpen={isTelegramModalOpen}
-        onClose={() => setIsTelegramModalOpen(false)}
-        config={telegramConfig}
-        onSave={(newCfg) => {
-          setTelegramConfig(newCfg);
-          saveStoredTelegramConfig(newCfg);
-        }}
-      />
+      {isTelegramModalOpen && (
+        <Suspense fallback={null}>
+          <TelegramSettingsModal
+            isOpen={isTelegramModalOpen}
+            onClose={() => setIsTelegramModalOpen(false)}
+            config={telegramConfig}
+            onSave={(newCfg) => {
+              setTelegramConfig(newCfg);
+              saveStoredTelegramConfig(newCfg);
+            }}
+          />
+        </Suspense>
+      )}
 
       {/* In-App Update Modal */}
-      <UpdateModal
-        isOpen={isUpdateModalOpen}
-        onClose={() => setIsUpdateModalOpen(false)}
-        appInfo={appInfo}
-        updateResult={updateResult}
-        isChecking={isCheckingUpdate}
-        checkError={updateError}
-        onCheckNow={() => handleCheckForUpdates(false)}
-      />
+      {isUpdateModalOpen && (
+        <Suspense fallback={null}>
+          <UpdateModal
+            isOpen={isUpdateModalOpen}
+            onClose={() => setIsUpdateModalOpen(false)}
+            appInfo={appInfo}
+            updateResult={updateResult}
+            isChecking={isCheckingUpdate}
+            checkError={updateError}
+            onCheckNow={() => handleCheckForUpdates(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Offline Connectivity Banner */}
       <OfflineIndicator />

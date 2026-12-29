@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { isNativeCapacitor } from './platform';
+import { isNativeCapacitor } from '../utils/platform';
 
 export function useOnlineStatus() {
   const [isOnline, setIsOnline] = useState(

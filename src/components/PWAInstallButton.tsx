@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Smartphone } from 'lucide-react';
-import { usePWAInstall } from '../utils/usePWAInstall';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 
 export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();

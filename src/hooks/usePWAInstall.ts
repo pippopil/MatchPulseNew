@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { isNativeCapacitor } from './platform';
+import { isNativeCapacitor } from '../utils/platform';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;

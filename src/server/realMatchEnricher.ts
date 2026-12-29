@@ -9,44 +9,58 @@ import {
 } from '../types/football';
 import { isNativeCapacitor, nativeHttpGet } from '../utils/platform';
 import { buildContextAwareIntervals } from '../services/goalTimingService';
+import { BoundedTtlCache, runResilientFetch } from './fetchResilience';
 
-// Universal fetch: native CapacitorHttp on Android/iOS, direct fetch on Node.js, /api/proxy in browser fallback
+// Universal fetch: native CapacitorHttp on Android/iOS, direct fetch on Node.js with dedup & per-host rate limiting
 async function enricherFetchText(
   url: string,
   headers: Record<string, string> = {},
   timeoutMs: number = 4500
 ): Promise<string | null> {
   if (isNativeCapacitor()) {
-    const res = await nativeHttpGet(url, headers, timeoutMs);
-    if (res && res.ok) {
-      try {
-        return await res.text();
-      } catch {
+    return runResilientFetch(
+      url,
+      async () => {
+        const res = await nativeHttpGet(url, headers, timeoutMs);
+        if (res && res.ok) {
+          try {
+            return await res.text();
+          } catch {
+            return null;
+          }
+        }
         return null;
-      }
-    }
+      },
+      { maxConcurrentPerHost: 4, minSpacingMs: 30 }
+    );
+  }
+
+  if (typeof window !== 'undefined') {
+    // Browser cannot send custom x-fsign/CORS directly; rely on server /api/match-details
     return null;
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    if (typeof window !== 'undefined') {
-      // Browser cannot send custom x-fsign/CORS directly; rely on server /api/match-details
-      return null;
-    }
-    const res = await fetch(url, {
-      method: 'GET',
-      headers,
-      signal: controller.signal
-    });
-    if (!res.ok) return null;
-    return await res.text();
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+  return runResilientFetch(
+    url,
+    async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, {
+          method: 'GET',
+          headers,
+          signal: controller.signal
+        });
+        if (!res.ok) return null;
+        return await res.text();
+      } catch {
+        return null;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    { maxConcurrentPerHost: 6, minSpacingMs: 25 }
+  );
 }
 
 async function enricherFetchJson(
@@ -368,14 +382,14 @@ interface FlashscoreEventsBundle {
 let fsIndexCache: { time: number; entries: FlashscoreIndexEntry[] } | null = null;
 const FS_INDEX_TTL_MS = 60 * 1000;
 
-const h2hFormCache = new Map<string, { time: number; data: RealFormAndH2H | null }>();
 const H2H_FORM_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const h2hFormCache = new BoundedTtlCache<RealFormAndH2H | null>(H2H_FORM_TTL_MS, 400);
 
-const fsLiveStatsCache = new Map<string, { time: number; data: LiveMatchStats | null }>();
 const FS_LIVE_STATS_TTL_MS = 25 * 1000; // 25 seconds
+const fsLiveStatsCache = new BoundedTtlCache<LiveMatchStats | null>(FS_LIVE_STATS_TTL_MS, 300);
 
-const fsEventsCache = new Map<string, { time: number; data: FlashscoreEventsBundle | null }>();
 const FS_EVENTS_TTL_MS = 25 * 1000;
+const fsEventsCache = new BoundedTtlCache<FlashscoreEventsBundle | null>(FS_EVENTS_TTL_MS, 300);
 
 function readFsField(chunk: string, key: string): string {
   const idx = chunk.indexOf(`${key}÷`);
@@ -396,7 +410,7 @@ function parseHalfTimeTuple(ht?: string): [number, number] | null {
   return [Number(m[1]), Number(m[2])];
 }
 
-function reconcileScoreAndHalfTime(
+export function reconcileScoreAndHalfTime(
   match: MatchAnalysis,
   evCurrentScore?: { home: number; away: number },
   fsEntry?: FlashscoreIndexEntry | null
@@ -448,7 +462,7 @@ function reconcileScoreAndHalfTime(
   }
 }
 
-function parseFsIndexFeed(raw: string): FlashscoreIndexEntry[] {
+export function parseFsIndexFeed(raw: string): FlashscoreIndexEntry[] {
   const entries: FlashscoreIndexEntry[] = [];
   const chunks = raw.split('~AA÷');
   for (let i = 1; i < chunks.length; i++) {
@@ -797,7 +811,7 @@ export async function fetchFlashscoreRealFormAndH2H(
     5000
   );
   if (!txt || txt.length < 40) {
-    h2hFormCache.set(`fs:${fsId}`, { time: now - H2H_FORM_TTL_MS + 60_000, data: null });
+    h2hFormCache.set(`fs:${fsId}`, null, now - H2H_FORM_TTL_MS + 60_000);
     return null;
   }
 
@@ -928,7 +942,7 @@ export async function fetchFlashscoreRealFormAndH2H(
     source: 'Flashscore'
   };
 
-  h2hFormCache.set(`fs:${fsId}`, { time: now, data });
+  h2hFormCache.set(`fs:${fsId}`, data, now);
   return data;
 }
 
@@ -955,7 +969,7 @@ export async function fetchFlashscoreRealLiveStats(fsId: string): Promise<LiveMa
     4000
   );
   if (!txt || txt.length < 20) {
-    fsLiveStatsCache.set(fsId, { time: now, data: null });
+    fsLiveStatsCache.set(fsId, null, now);
     return null;
   }
 
@@ -1018,30 +1032,11 @@ export async function fetchFlashscoreRealLiveStats(fsId: string): Promise<LiveMa
   }
 
   const finalData = foundAny ? stats : null;
-  fsLiveStatsCache.set(fsId, { time: now, data: finalData });
+  fsLiveStatsCache.set(fsId, finalData, now);
   return finalData;
 }
 
-export async function fetchFlashscoreRealEvents(
-  fsId: string
-): Promise<FlashscoreEventsBundle | null> {
-  if (!fsId) return null;
-  const now = Date.now();
-  const cached = fsEventsCache.get(fsId);
-  if (cached && now - cached.time < FS_EVENTS_TTL_MS) {
-    return cached.data;
-  }
-
-  const txt = await enricherFetchText(
-    `https://global.flashscore.ninja/5/x/feed/df_sui_1_${encodeURIComponent(fsId)}`,
-    FLASHSCORE_HEADERS,
-    4000
-  );
-  if (!txt || txt.length < 20) {
-    fsEventsCache.set(fsId, { time: now, data: null });
-    return null;
-  }
-
+export function parseFlashscoreEventsText(txt: string): FlashscoreEventsBundle {
   let halfTimeScore: string | undefined;
   let totalHome = 0;
   let totalAway = 0;
@@ -1132,12 +1127,35 @@ export async function fetchFlashscoreRealEvents(
   }
 
   events.sort((a, b) => a.minute - b.minute);
-  const res: FlashscoreEventsBundle = {
+  return {
     events,
     halfTimeScore,
     currentScore: hasPeriodScore ? { home: totalHome, away: totalAway } : undefined
   };
-  fsEventsCache.set(fsId, { time: now, data: res });
+}
+
+export async function fetchFlashscoreRealEvents(
+  fsId: string
+): Promise<FlashscoreEventsBundle | null> {
+  if (!fsId) return null;
+  const now = Date.now();
+  const cached = fsEventsCache.get(fsId, now);
+  if (cached) {
+    return cached.data;
+  }
+
+  const txt = await enricherFetchText(
+    `https://global.flashscore.ninja/5/x/feed/df_sui_1_${encodeURIComponent(fsId)}`,
+    FLASHSCORE_HEADERS,
+    4000
+  );
+  if (!txt || txt.length < 20) {
+    fsEventsCache.set(fsId, null, now);
+    return null;
+  }
+
+  const res = parseFlashscoreEventsText(txt);
+  fsEventsCache.set(fsId, res, now);
   return res;
 }
 

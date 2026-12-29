@@ -1,0 +1,50 @@
+name: CI (Typecheck, Lint & Tests)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+    branches:
+      - main
+      - master
+
+jobs:
+  verify:
+    name: Typecheck, Biome & Vitest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --legacy-peer-deps
+          fi
+
+      - name: Ensure generated embeddedAssets stub exists for typecheck
+        run: |
+          if [ ! -f src/server/embeddedAssets.ts ]; then
+            printf 'export interface EmbeddedAsset { contentType: string; encoding: string; content: string; }\nexport const EMBEDDED_FILES: Record<string, EmbeddedAsset> = {};\n' > src/server/embeddedAssets.ts
+          fi
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Biome lint check
+        run: npm run check
+
+      - name: Unit tests (Vitest)
+        run: npm run test

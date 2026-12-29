@@ -652,7 +652,7 @@ const batchHeader = [
 
 const normalizedBatch = batchHeader.replace(/\r?\n/g, '\r\n');
 
-const targets = ['MatchPulse.bat', 'start_windows.bat', 'Запуск_MatchPulse.bat'];
+const targets = ['MatchPulse.bat'];
 for (const filename of targets) {
   fs.writeFileSync(path.join(ROOT_DIR, filename), normalizedBatch, 'utf-8');
 }

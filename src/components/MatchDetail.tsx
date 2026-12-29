@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import { MatchAnalysis, TelegramConfig } from '../types/football';
 import { GoalIntervalChart } from './GoalIntervalChart';
 import { PressureZoneHeatmap } from './PressureZoneHeatmap';
@@ -7,11 +7,16 @@ import { TeamLineupsView } from './TeamLineupsView';
 import { RecentGoalsComparisonCard } from './RecentGoalsComparisonCard';
 import { TeamStreaksCard } from './TeamStreaksCard';
 import { ExpectedGoalsComparisonCard } from './ExpectedGoalsComparisonCard';
-import { MatchDynamicsD3Chart } from './MatchDynamicsD3Chart';
 import { FirstHalfGoalAnalysisCard } from './FirstHalfGoalAnalysisCard';
 import { LiveOddsChangesTable } from './LiveOddsChangesTable';
-import { AttackIntensityHeatmapD3 } from './AttackIntensityHeatmapD3';
 import { BookmakerOddsComparisonCard } from './BookmakerOddsComparisonCard';
+
+const MatchDynamicsD3Chart = lazy(() =>
+  import('./MatchDynamicsD3Chart').then((m) => ({ default: m.MatchDynamicsD3Chart }))
+);
+const AttackIntensityHeatmapD3 = lazy(() =>
+  import('./AttackIntensityHeatmapD3').then((m) => ({ default: m.AttackIntensityHeatmapD3 }))
+);
 import { LiveExpectedGoalsCard } from './LiveExpectedGoalsCard';
 import { TotalCornersAnalysisCard } from './TotalCornersAnalysisCard';
 import { DrawProbabilityAnalysisCard } from './DrawProbabilityAnalysisCard';
@@ -1034,7 +1039,13 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
         {/* 1B. DYNAMICS D3.JS TAB */}
         {activeTab === 'dynamics' && (
           <div className="space-y-6">
-            <MatchDynamicsD3Chart match={match} />
+            <Suspense
+              fallback={
+                <div className="h-64 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 animate-pulse" />
+              }
+            >
+              <MatchDynamicsD3Chart match={match} />
+            </Suspense>
             <XGPossessionHalvesChart match={match} />
           </div>
         )}
@@ -1056,7 +1067,13 @@ export const MatchDetail: React.FC<MatchDetailProps> = ({
         {/* 2. HEATMAP TAB (PRESSURE ZONES) */}
         {activeTab === 'heatmap' && (
           <div className="space-y-6">
-            <AttackIntensityHeatmapD3 match={match} />
+            <Suspense
+              fallback={
+                <div className="h-64 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 animate-pulse" />
+              }
+            >
+              <AttackIntensityHeatmapD3 match={match} />
+            </Suspense>
             <PressureZoneHeatmap match={match} />
           </div>
         )}
